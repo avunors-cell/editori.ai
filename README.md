@@ -1,0 +1,72 @@
+# Cutroom
+
+Local media editor with password-protected personal workspaces. The [architecture plan](ARCHITECTURE.md) describes the longer-term service. This milestone covers upload, preview, simple timeline edits and native media rendering.
+
+## Open the editor
+
+Use Node.js 24 or later with npm and FFmpeg plus FFprobe on PATH. The FFmpeg build needs libx264, AAC, PNG, JPEG and WebP support. Install dependencies with `npm ci` on a fresh checkout. Then run `npm run dev` and open [Cutroom](http://127.0.0.1:3000). One command starts both services. Stop a foreground session with Ctrl+C.
+
+The web app listens on 127.0.0.1:3000. The Hono media service listens on 127.0.0.1:4319. Keep one media process per data directory. The media service reads its configuration at startup. Restart it after server code or environment changes.
+
+If port 3000 is busy, set `PORT` in the shell before launching both services so the media API accepts the correct browser origin. In PowerShell, run `$env:PORT = "3001"` then `npm run dev` and open [port 3001](http://127.0.0.1:3001). Drafts are local to each browser origin. If using R2, update the bucket CORS origins to match.
+
+## Accounts and usage
+
+Choose **Create account** at first launch. A username and password identify one private workspace on this installation. Use the account button in the editor header to view quota use or sign out. Limits are adjustable in `.env.media`. A new account starts with an empty library. See [account setup and migration](ACCOUNTS.md) for access to older media, pilot limits and the [full-minute benchmark](WORKSPACE-BENCHMARK.md).
+
+## Pipeline tests and benchmarks
+
+Run `npm run test:pipeline` to exercise the uploader, media service and native renderer with generated files in an isolated temporary library. Run `npm run benchmark` to time six verified exports and replace `benchmark-results.json`. See the [single-job report](BENCHMARK.md) and [concurrent rendering measurements](CAPACITY.md).
+
+### Distributed rendering
+
+The local media API owns a persistent SQLite queue. A supervisor starts independent Node and FFmpeg processes on demand and releases them after idle time. The editor starts with two simultaneous slots and a limit of 1,000 unfinished exports. Set `CUTROOM_CONCURRENCY=4` to match the benchmark on a machine with enough disk and memory. Imports share the slot budget. Use one coordinator per catalogue.
+
+See the [distributed worker guide](DISTRIBUTED.md) and [1,000-request results](LOAD-TEST.md). `npm run test:queue` checks claim expiry, duplicate requests, late completions, overload and retries. `npm run benchmark:1000 -- --smoke` runs 12 actual exports. `npm run benchmark:1000` runs 1,000 and replaces `distributed-results.json`. Allow several minutes and at least 1 GB of free temporary space. The four-load benchmark below pins a four-job admission limit to reproduce the earlier overload case.
+
+Use `npm run benchmark:concurrent` for disk or `npm run benchmark:r2` for Miniflare. Both send simultaneous batches at one, two and four workers, then six requests at two workers. Append `-- --minute` for a single four-worker batch of 60-second exports. Each run replaces its own JSON results. Keep plenty of temporary disk space for sources, working files and downloads.
+
+## Use it
+
+1. Drop files into the editor, choose **Import media** or use **Try sample** for the built-in Afterglow still. Imports append in selection order until the timeline fills. Choose a library item to append it again.
+2. Select a clip on the timeline. Use the ruler to seek, then split, reorder, duplicate or remove. The inspector controls the source start, duration, Fit or Fill and audio. Fit adds black bars. Fill crops centrally.
+3. Select landscape, vertical or square and 720p or 1080p. **Video** exports the full timeline as H.264 MP4 with AAC when audible tracks exist. **Frame** exports the playhead frame as PNG at the chosen canvas resolution.
+4. Open **Exports** for progress, cancellation, download and removal. Removing a clip from the timeline preserves its original. The source can be deleted once it is off the timeline and no active job needs it.
+5. To resume an interrupted upload, select the original file again within 24 hours. The app checks a fingerprint, resumes confirmed parts, then prepares the preview. Keep this device awake for active encodes.
+
+### Limits of this milestone
+
+- MP4/MOV, H.264 SDR with square pixels, up to 1080p60, 5 minutes and 500 MB per file. Convert HEVC or HDR phone video before import.
+- JPEG, PNG or static WebP up to 25 MB and 24 MP. The output canvas is opaque. Use a flat source for predictable results with transparent assets.
+- Up to 20 clips, 60 seconds, 30 fps and 1 GB of distinct original inputs per export. A new photo starts at 5 seconds. A new clip consumes up to the remaining duration.
+- One saved timeline per account and storage mode. No hosted identity provider, password recovery service, billing, model inference or hosted rendering is included. Keep both local ports private and use trusted media.nd browser origin. One local library per storage mode. No multi-user access controls, billing, model inference, hosted job queue or cloud rendering yet. Do not expose these local ports to other users. Use trusted source media.
+- Remotion Player uses lightweight previews. FFmpeg reads the originals. Colour, audio timing and closely spaced variable-rate frames may differ between proxy and export. Confirm quality before production.
+
+## Storage and recovery
+
+The default `.cutroom/` directory contains account, session, usage and library state in SQLite and one generated directory per asset or job. Data stays there after restarting. Keep this directory private. Back it up while the media service is stopped. Clearing browser site data signs you out. Saved timelines, originals and exports remain in the local catalogue.
+
+`server/main.ts` owns HTTP endpoints and validates commands. `server/storage.ts` handles 8 MiB parts, resumable sessions and private file access. `server/queue.ts` snapshots jobs to disk, limits simultaneous native tasks and requeues interrupted work on startup. `server/media.ts` invokes FFprobe and FFmpeg, maps video and audio for each cut and checks output dimensions, duration, streams and digest. `shared/contracts.ts` defines the frame and asset limits used by both services.
+
+Use **Exports** to remove finished outputs and **Media** to remove unused originals. Only incomplete transfers are expired automatically. Local source preparation can temporarily use space for both the parts and assembled original. Leave sufficient room for previews and output files.
+
+## Optional Cloudflare R2 storage
+
+The local API can use a private R2 bucket. Rendering still runs on the computer. No Cloudflare resources are created by starting this project.
+
+1. Set up a private development bucket and a bucket-scoped R2 credential with object read and write access. Keep the bucket name and account consistent for the lifetime of its local database. Set a separate CUTROOM_DATA directory for a different bucket.
+2. Copy `.env.example` to `.env.media` and provide the four R2 settings there. Never put them in a public frontend variable. Leave all four blank for disk mode.
+3. Edit the sample CORS policy in `r2-cors.json` to match the actual editor origin before applying it to the development bucket. For example, if `PORT=3001` use `http://127.0.0.1:3001` and remove unused origins. Allow range reads and signed part PUTs. Expose `ETag` so the upload client can confirm completed parts. Configure abandoned multipart cleanup as a backstop. Keep public bucket access off.
+4. Restart both services. The editor indicates R2 storage in the header. Uploads go directly to the bucket using short-lived part URLs. The API completes the upload, fetches temporary inputs when needed, then stores private previews and results in R2. The local SQLite catalogue remains necessary. Switching storage modes does not migrate existing projects.
+
+### Verify R2
+
+- `npm run test:r2` runs Cloudflare's local Miniflare S3 endpoint with synthetic credentials. It restarts the API during an upload, checks signed access, exports one source twice in parallel and checks cleanup. The simulated bucket is temporary.
+- `npm run test:r2:live` and `npm run benchmark:r2:live` use the private development bucket configured in `.env.media`. Set the editor's `PORT` in the shell first. The live checks use a fresh SQLite catalogue and generated object keys. They perform real bucket operations and attempt to delete their own fixtures. After interruption check for test objects or incomplete uploads. Existing local assets are never migrated automatically.
+- Each successful direct PUT returns a part ETag. SQLite stores it with the part checksum for resume. The service verifies the fingerprint against the downloaded original, generates previews, and publishes outputs to private objects. Workers download distinct originals to private temporary folders and send the result back to the coordinator for publication. Allow up to 1 GB of source scratch space per export plus room for outputs and ingest. Source uploads and output files persist until removed through Cutroom.
+
+See [Cloudflare S3 setup](https://developers.cloudflare.com/r2/get-started/s3/), [local R2 simulation](https://developers.cloudflare.com/r2/local-development/), [signed URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/) and [bucket CORS](https://developers.cloudflare.com/r2/buckets/cors/).
+
+## Running the services independently
+
+Use `npm run web` for the UI or `npm run media` for the media server. The optional settings FFPROBE_PATH and FFMPEG_PATH can point at executable files when they are outside PATH. Use `npm run format` to format the sources. The folders `app/`, `server/` and `shared/` are the implementation. The architecture handbook describes future hosting, access controls, recovery and release gates.

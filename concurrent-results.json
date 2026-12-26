@@ -1,0 +1,111 @@
+{
+  "info": {
+    "cpu": "AMD Ryzen 7 170 with Radeon Graphics           ",
+    "logical": 16,
+    "ram": 16452861952,
+    "system": "10.0.26300",
+    "node": "v26.5.0",
+    "started": "2026-12-26T03:26:59.916Z",
+    "seconds": 12,
+    "storage": "disk"
+  },
+  "sources": [
+    {
+      "name": "motion.mp4",
+      "bytes": 8780814,
+      "uploadMs": 403,
+      "prepareMs": 3084,
+      "proxyBytes": 1086485
+    }
+  ],
+  "rows": [
+    {
+      "workers": 1,
+      "clients": 1,
+      "peak": 1,
+      "verified": 1,
+      "rejected": 0,
+      "batchMs": 8733,
+      "times": [
+        {
+          "startedMs": 24,
+          "readyMs": 8733
+        }
+      ],
+      "outputSecondsPerSecond": 1.374
+    },
+    {
+      "workers": 2,
+      "clients": 2,
+      "peak": 2,
+      "verified": 2,
+      "rejected": 0,
+      "batchMs": 9314,
+      "times": [
+        {
+          "startedMs": 30,
+          "readyMs": 9314
+        },
+        {
+          "startedMs": 30,
+          "readyMs": 9314
+        }
+      ],
+      "outputSecondsPerSecond": 2.577
+    },
+    {
+      "workers": 4,
+      "clients": 4,
+      "peak": 4,
+      "verified": 4,
+      "rejected": 0,
+      "batchMs": 11899,
+      "times": [
+        {
+          "startedMs": 52,
+          "readyMs": 11804
+        },
+        {
+          "startedMs": 52,
+          "readyMs": 11804
+        },
+        {
+          "startedMs": 52,
+          "readyMs": 11804
+        },
+        {
+          "startedMs": 52,
+          "readyMs": 11899
+        }
+      ],
+      "outputSecondsPerSecond": 4.034
+    },
+    {
+      "workers": 2,
+      "clients": 6,
+      "peak": 2,
+      "verified": 4,
+      "rejected": 2,
+      "batchMs": 18890,
+      "times": [
+        {
+          "startedMs": 48,
+          "readyMs": 9288
+        },
+        {
+          "startedMs": 48,
+          "readyMs": 9411
+        },
+        {
+          "startedMs": 9288,
+          "readyMs": 18890
+        },
+        {
+          "startedMs": 9411,
+          "readyMs": 18890
+        }
+      ],
+      "outputSecondsPerSecond": 2.541
+    }
+  ]
+}

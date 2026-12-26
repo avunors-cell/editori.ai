@@ -1,0 +1,9 @@
+[
+  {
+    "AllowedOrigins": ["http://127.0.0.1:3000", "http://localhost:3000"],
+    "AllowedMethods": ["GET", "HEAD", "PUT"],
+    "AllowedHeaders": ["Content-Type", "Range", "If-Range", "x-amz-*"],
+    "ExposeHeaders": ["ETag", "Content-Range", "Content-Length", "Accept-Ranges"],
+    "MaxAgeSeconds": 600
+  }
+]

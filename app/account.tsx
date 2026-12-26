@@ -1,0 +1,233 @@
+"use client";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowUpRight, LogOut, UserRound, X } from "lucide-react";
+import { paint } from "./afterglow";
+import {
+  request,
+  readable,
+  bindWorkspace,
+  type Account,
+  type Usage,
+} from "./client";
+
+export function AccountGate({
+  children,
+}: {
+  children: (a: Account) => React.ReactNode;
+}) {
+  const [user, setUser] = useState<Account | null>();
+  const [error, setError] = useState("");
+  const [signup, setSignup] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const preview = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    let live = true;
+    function logout() {
+      bindWorkspace();
+      setUser(null);
+    }
+    window.addEventListener("cutroom-logout", logout);
+    request<Account>("/auth/session")
+      .then((a) => {
+        if (live) {
+          bindWorkspace(a.id);
+          setUser(a);
+        }
+      })
+      .catch((e) => {
+        if (live) {
+          logout();
+          if (readable(e) !== "Sign in to your workspace.")
+            setError(
+              "Media service unavailable. Check the connection and try again.",
+            );
+        }
+      });
+    return () => {
+      live = false;
+      window.removeEventListener("cutroom-logout", logout);
+    };
+  }, []);
+  useEffect(() => {
+    if (preview.current) paint(preview.current);
+  }, [user]);
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const form = new FormData(e.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      await request(signup ? "/auth/register" : "/auth/login", {
+        name: form.get("name"),
+        password: form.get("password"),
+      });
+      const a = await request<Account>("/auth/session");
+      bindWorkspace(a.id);
+      setUser(a);
+    } catch (e) {
+      setError(readable(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (user) return children(user);
+  if (user === undefined)
+    return <main className="accountLoading">Opening Cutroom…</main>;
+  return (
+    <main className="entrance">
+      <section className="entryForm">
+        <div className="brand">
+          <svg width="30" height="28" viewBox="0 0 30 28" fill="currentColor">
+            <path d="M0 5h10l5 9-5 9H0l5-9zM17 5h12l-5 9 5 9H17l-5-9z" />
+          </svg>
+          Cutroom
+        </div>
+        <form onSubmit={submit}>
+          <h1>{signup ? "Create your workspace" : "Welcome back"}</h1>
+          <p>
+            {signup
+              ? "Choose a username and password for this installation."
+              : "Sign in to open your media, timeline and exports."}
+          </p>
+          <label>
+            Username
+            <input
+              name="name"
+              required
+              autoCapitalize="none"
+              autoComplete="username"
+              minLength={3}
+              maxLength={32}
+              placeholder="Your username"
+            />
+          </label>
+          <label>
+            Password
+            <input
+              name="password"
+              required
+              type="password"
+              autoComplete={signup ? "new-password" : "current-password"}
+              minLength={12}
+              maxLength={256}
+              placeholder={signup ? "At least 12 characters" : "Your password"}
+            />
+          </label>
+          {error && <p role="alert">{error}</p>}
+          <button className="primary" disabled={busy}>
+            {busy ? "Please wait…" : signup ? "Create account" : "Sign in"}
+            <ArrowUpRight />
+          </button>
+          <div className="switch">
+            {signup ? "Already registered?" : "New to Cutroom?"}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setSignup(!signup);
+                setError("");
+              }}
+            >
+              {signup ? "Sign in" : "Create account"}
+            </button>
+          </div>
+        </form>
+        <small>Private workspace · Local accounts</small>
+      </section>
+      <figure>
+        <canvas ref={preview} aria-label="Afterglow, Cutroom sample artwork" />
+        <figcaption>
+          AFTERGLOW <span>1920 × 1080</span>
+        </figcaption>
+      </figure>
+    </main>
+  );
+}
+export function AccountMenu({
+  account,
+  usage,
+  signOut,
+}: {
+  account: Account;
+  usage?: Usage;
+  signOut: () => Promise<void>;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <button
+        className="accountButton"
+        title="Workspace and usage"
+        aria-label="Workspace and usage"
+        onClick={() => ref.current?.showModal()}
+      >
+        <UserRound />
+        <span>{account.name}</span>
+      </button>
+      <dialog className="accountBox" ref={ref} aria-label="Workspace and usage">
+        <div className="row">
+          <h3>{account.name}</h3>
+          <button onClick={() => ref.current?.close()} aria-label="Close">
+            <X />
+          </button>
+        </div>
+        {usage && (
+          <>
+            <p>Monthly exports · {usage.period} UTC</p>
+            {(["mp4", "png", "bytes"] as const).map((k) => (
+              <div key={k} className="meter">
+                <div className="row">
+                  <span>
+                    {
+                      {
+                        mp4: "Videos",
+                        png: "PNG frames",
+                        bytes: "Original media",
+                      }[k]
+                    }
+                  </span>
+                  <small>
+                    {k === "bytes"
+                      ? (usage.bytes / 1e6).toFixed(2) +
+                        " / " +
+                        usage.limits.bytes / 1e6 +
+                        " MB"
+                      : usage[k] + " / " + usage.limits[k]}
+                  </small>
+                </div>
+                <progress max={usage.limits[k]} value={usage[k]} />
+              </div>
+            ))}
+            <p>
+              Exports reset on the first of each month.{" "}
+              {usage.held > 0
+                ? usage.held + " reserved for jobs in progress. "
+                : ""}
+              Remove unused originals to free storage.
+            </p>
+          </>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <button
+          disabled={busy}
+          className="logout"
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await signOut();
+            } catch (e) {
+              setError(readable(e));
+              setBusy(false);
+            }
+          }}
+        >
+          <LogOut />
+          Sign out
+        </button>
+      </dialog>
+    </>
+  );
+}

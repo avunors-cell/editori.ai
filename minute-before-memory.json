@@ -1,0 +1,45 @@
+{
+  "started": "2026-12-26T04:21:53.941Z",
+  "execution": "local",
+  "cpu": "AMD Ryzen 7 170 with Radeon Graphics",
+  "accounts": 4,
+  "workerHostCount": 1,
+  "sourceBytes": 41333690,
+  "verified": 4,
+  "wallMs": 104670,
+  "perMinute": 2.292920607623961,
+  "rows": [
+    {
+      "workerHost": "9eb2928d6f57",
+      "queueMs": 44005,
+      "renderMs": 60650,
+      "readyMs": 104670,
+      "bytes": 48904080,
+      "attempts": 2
+    },
+    {
+      "workerHost": "9eb2928d6f57",
+      "queueMs": 44013,
+      "renderMs": 60626,
+      "readyMs": 104661,
+      "bytes": 49997957,
+      "attempts": 2
+    },
+    {
+      "workerHost": "9eb2928d6f57",
+      "queueMs": 44013,
+      "renderMs": 60589,
+      "readyMs": 104627,
+      "bytes": 49707822,
+      "attempts": 2
+    },
+    {
+      "workerHost": "9eb2928d6f57",
+      "queueMs": 803,
+      "renderMs": 61724,
+      "readyMs": 62558,
+      "bytes": 50008296,
+      "attempts": 1
+    }
+  ]
+}

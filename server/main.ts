@@ -1,0 +1,413 @@
+import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
+import { serve } from "@hono/node-server";
+import { Hono, type Context } from "hono";
+import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import {
+  intent,
+  draft,
+  MAX_FRAMES,
+  lengthOf,
+  PART,
+  partLength,
+  type Job,
+} from "../shared/contracts";
+import * as files from "./storage";
+import {
+  uploads,
+  jobs,
+  schedule,
+  recover,
+  cancel,
+  working,
+  output,
+  preview,
+  concurrency,
+  maxExports,
+  outstanding,
+} from "./queue";
+import {
+  installAccounts,
+  usage,
+  checkExport,
+  reserveUpload,
+  type Env,
+} from "./accounts";
+import { startBroker } from "./broker";
+
+const port = Number(process.env.CUTROOM_PORT ?? 4319);
+const api = new Hono<Env>().basePath("/v1");
+function fail(
+  status: 400 | 403 | 404 | 409 | 416 | 422 | 429,
+  message: string,
+): never {
+  throw new HTTPException(status, { message });
+}
+function httpsOrigin(key: string) {
+  const value = process.env[key];
+  if (!value) return;
+  const url = new URL(value);
+  if (url.protocol !== "https:" || value !== url.origin)
+    throw Error(key + " must be an HTTPS origin without a path");
+  return url;
+}
+
+// Hosted staging keeps the media service on loopback behind a trusted proxy.
+const publicApi = httpsOrigin("CUTROOM_PUBLIC_API_ORIGIN");
+const webOrigin = httpsOrigin("CUTROOM_WEB_ORIGIN");
+if (Boolean(publicApi) !== Boolean(webOrigin))
+  throw Error("Set both CUTROOM_PUBLIC_API_ORIGIN and CUTROOM_WEB_ORIGIN.");
+if (publicApi && files.mode !== "r2")
+  throw Error("Hosted staging requires private R2 storage.");
+const webPort = Number(process.env.PORT ?? 3000);
+const allowed = webOrigin
+  ? [webOrigin.origin]
+  : ["http://127.0.0.1:" + webPort, "http://localhost:" + webPort];
+const allowedHosts = publicApi
+  ? [publicApi.host]
+  : ["127.0.0.1:" + port, "localhost:" + port];
+api.use("*", async (c, next) => {
+  const origin = c.req.header("Origin");
+  const host = c.req.header("host");
+  if (
+    !host ||
+    !allowedHosts.includes(host) ||
+    (origin && !allowed.includes(origin))
+  )
+    fail(403, "Invalid editor host or origin.");
+  if (publicApi && ["POST", "PUT", "DELETE"].includes(c.req.method) && !origin)
+    fail(403, "Invalid origin.");
+  if (c.req.header("Sec-Fetch-Site") === "cross-site" && !origin)
+    fail(403, "Invalid origin");
+  if (
+    c.req.method === "POST" &&
+    (c.req.header("x-cutroom") !== "1" ||
+      Number(c.req.header("Content-Length") || 0) > 65536)
+  )
+    fail(400, "Invalid command.");
+  c.header("Cache-Control", "private, no-store");
+  c.header("X-Content-Type-Options", "nosniff");
+  await next();
+});
+api.use(
+  "*",
+  cors({
+    origin: allowed,
+    credentials: true,
+    allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"],
+    allowHeaders: [
+      "Content-Type",
+      "X-Part-Digest",
+      "X-Cutroom",
+      "X-Workspace",
+      "Range",
+    ],
+    exposeHeaders: ["Content-Range", "Content-Length", "Accept-Ranges"],
+  }),
+);
+api.onError((e, c) => {
+  if (e instanceof HTTPException)
+    return c.json(
+      { error: e.message || "Unable to process request." },
+      e.status,
+    );
+  if (e instanceof z.ZodError)
+    return c.json({ error: e.issues[0].message }, 422);
+  if (e instanceof SyntaxError)
+    return c.json({ error: "Invalid request." }, 400);
+  console.error(e.message);
+  return c.json(
+    {
+      error: "Storage operation failed. Check the media service and try again.",
+    },
+    500,
+  );
+});
+installAccounts(api, { secure: Boolean(publicApi) });
+const owner = (c: Context<Env>) => c.get("account").id;
+function asset(c: Context<Env>, id: string) {
+  const row = uploads.get(id);
+  return row?.owner === owner(c) ? row : fail(404, "Media not found.");
+}
+function job(c: Context<Env>, id: string) {
+  const row = jobs.get(id);
+  return row?.owner === owner(c) ? row : fail(404, "Export not found.");
+}
+const locks = new Set<string>();
+async function exclusive<T>(id: string, run: () => Promise<T>) {
+  if (locks.has(id)) fail(409, "Upload is already being updated.");
+  locks.add(id);
+  try {
+    return await run();
+  } finally {
+    locks.delete(id);
+  }
+}
+api.get("/library", (c) =>
+  c.json({
+    storage: files.mode,
+    concurrency,
+    maxExports,
+    workspace: c.get("account"),
+    usage: usage(owner(c)),
+    assets: uploads.owned(owner(c)).map(({ remoteId, remoteParts, ...a }) => a),
+    jobs: jobs.owned(owner(c)),
+  }),
+);
+api.post("/uploads", async (c) => {
+  const a = intent.parse(await c.req.json());
+  // SQLite distinguishes case even when the underlying filesystem does not.
+  a.id = a.id.toLowerCase();
+  return exclusive(a.id, async () => {
+    let row = uploads.get(a.id);
+    if (row && row.owner !== owner(c)) fail(404, "Media not found.");
+    if (jobs.get(a.id)) fail(409, "ID in use.");
+    if (!row) {
+      const release = reserveUpload(
+        owner(c),
+        a.id,
+        a.bytes,
+        uploads.owned(owner(c)).filter((a) => a.state === "uploading").length,
+      );
+      try {
+        row = {
+          owner: owner(c),
+          ...a,
+          created: Date.now(),
+          state: "uploading",
+          progress: 0,
+          remoteId: await files.initiate(a.id),
+          remoteParts: files.mode === "r2" ? [] : undefined,
+        };
+        uploads.save(row);
+      } finally {
+        release();
+      }
+    }
+    if (row.fingerprint !== a.fingerprint || row.bytes !== a.bytes)
+      fail(409, "This is a different file.");
+    const done = row.state !== "uploading" || (await files.assembled(row));
+    const parts = done ? [] : await files.parts(row);
+    return c.json({ id: a.id, parts, done, state: row.state });
+  });
+});
+function part(c: Context<Env>) {
+  const a = asset(c, c.req.param("id")!),
+    n = Number(c.req.param("n"));
+  if (
+    locks.has(a.id) ||
+    a.state !== "uploading" ||
+    !Number.isInteger(n) ||
+    n < 1 ||
+    n > Math.ceil(a.bytes / PART)
+  )
+    fail(409, "Invalid upload part.");
+  return { a, n };
+}
+api.post("/uploads/:id/parts/:n", async (c) => {
+  const { a, n } = part(c);
+  return c.json({ url: (await files.sign(a, n)) ?? null });
+});
+api.post("/uploads/:id/parts/:n/ack", async (c) => {
+  const ack = z
+    .object({
+      etag: z.string().min(1).max(256),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .parse(await c.req.json());
+  // Re-read after the await so acknowledgements from parallel lanes cannot overwrite one another.
+  const { a, n } = part(c);
+  if (!a.remoteId) fail(409, "No remote upload.");
+  if (a.remoteParts) {
+    a.remoteParts = a.remoteParts.filter((p) => p.number !== n);
+    a.remoteParts.push({ ...ack, number: n, bytes: partLength(a.bytes, n) });
+    uploads.save(a);
+  }
+  return c.body(null, 204);
+});
+api.put("/uploads/:id/parts/:n", async (c) => {
+  const { a, n } = part(c);
+  await exclusive(a.id + ":" + n, async () => {
+    await files.writePart(a, n, c.req.raw);
+  });
+  return c.body(null, 204);
+});
+api.post("/uploads/:id/complete", (c) =>
+  exclusive(c.req.param("id"), async () => {
+    const a = asset(c, c.req.param("id"));
+    if (a.state === "uploading") {
+      if ([...locks].some((k) => k.startsWith(a.id + ":")))
+        fail(409, "Parts still uploading.");
+      await files.complete(a);
+      uploads.save({ ...a, remoteParts: undefined, state: "queued" });
+      schedule();
+    }
+    return c.json({ id: a.id }, 202);
+  }),
+);
+api.delete("/assets/:id", (c) =>
+  exclusive(c.req.param("id"), async () => {
+    const a = asset(c, c.req.param("id"));
+    if (
+      a.state === "processing" ||
+      a.state === "queued" ||
+      [...locks].some((k) => k.startsWith(a.id + ":")) ||
+      jobs
+        .all()
+        .some((j) => working(j) && j.draft.clips.some((k) => k.asset === a.id))
+    )
+      fail(409, "Media is still in use.");
+    await files.discard(a);
+    uploads.delete(a.id);
+    return c.body(null, 204);
+  }),
+);
+api.post("/exports", async (c) => {
+  const { id, edit } = z
+    .object({ id: z.string().uuid().toLowerCase(), edit: draft })
+    .parse(await c.req.json());
+  const existing = jobs.get(id);
+  if (existing) {
+    if (existing.owner !== owner(c)) fail(404, "Export not found.");
+    if (JSON.stringify(existing.draft) !== JSON.stringify(edit))
+      fail(409, "ID already used for another edit.");
+    return c.json(existing);
+  }
+  if (uploads.get(id) || locks.has(id)) fail(409, "ID in use.");
+  if (outstanding() >= maxExports)
+    fail(429, "The render queue is full. Wait for a job to finish.");
+  if (
+    lengthOf(edit) > MAX_FRAMES ||
+    (edit.format === "png" && lengthOf(edit) !== 1)
+  )
+    fail(422, "Invalid export duration.");
+  const ids = new Set<string>();
+  let bytes = 0;
+  for (const clip of edit.clips) {
+    const a = asset(c, clip.asset);
+    if (a.state !== "ready" || !a.meta || locks.has(a.id))
+      fail(409, "Wait for this source to finish processing.");
+    if (
+      a.meta.kind === "video"
+        ? clip.start + clip.frames > a.meta.frames
+        : clip.start !== 0
+    )
+      fail(422, "Clip outside source duration.");
+    if (!ids.has(a.id)) bytes += a.bytes;
+    ids.add(a.id);
+  }
+  if (bytes > 1_000_000_000)
+    fail(422, "Use up to 1 GB of source files per export.");
+  checkExport(
+    owner(c),
+    id,
+    edit.format,
+    jobs.owned(owner(c)).filter(working).length,
+  );
+  const item: Job = {
+    owner: owner(c),
+    id,
+    draft: edit,
+    created: Date.now(),
+    state: "queued",
+    progress: 0,
+  };
+  jobs.save(item);
+  return c.json(item, 202);
+});
+api.post("/exports/:id/cancel", (c) => {
+  cancel(job(c, c.req.param("id")).id);
+  return c.json(job(c, c.req.param("id")));
+});
+api.get("/exports/:id", (c) => c.json(job(c, c.req.param("id"))));
+api.delete("/exports/:id", async (c) => {
+  const j = job(c, c.req.param("id"));
+  if (working(j)) fail(409, "Cancel the export first.");
+  await files.eraseResult(j.id, output(j));
+  jobs.delete(j.id);
+  return c.body(null, 204);
+});
+async function serveFile(
+  c: Context,
+  id: string,
+  leaf: string,
+  download = false,
+) {
+  const url = await files.signedRead(id, leaf, c.req.method === "HEAD");
+  if (url) return c.redirect(url, 302);
+  const file = files.path(id, leaf),
+    size = await files.exists(file);
+  if (!size) fail(404, "File unavailable.");
+  const ext = leaf.split(".").pop();
+  c.header(
+    "Content-Type",
+    ext === "png" ? "image/png" : ext === "jpg" ? "image/jpeg" : "video/mp4",
+  );
+  if (download)
+    c.header(
+      "Content-Disposition",
+      'attachment; filename="cutroom-' + id.slice(0, 8) + "." + ext + '"',
+    );
+  c.header("Accept-Ranges", "bytes");
+  const range = c.req.header("Range");
+  let start = 0,
+    end = size - 1;
+  if (range) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!m || (!m[1] && !m[2])) fail(416, "Invalid range.");
+    start = m[1] ? Number(m[1]) : Math.max(size - Number(m[2]), 0);
+    end = m[1] && m[2] ? Math.min(end, Number(m[2])) : end;
+    if (start > end) {
+      c.header("Content-Range", "bytes */" + size);
+      return c.body(null, 416);
+    }
+    c.header("Content-Range", "bytes " + start + "-" + end + "/" + size);
+  }
+  c.header("Content-Length", String(end - start + 1));
+  if (c.req.method === "HEAD") return c.body(null, range ? 206 : 200);
+  const body = Readable.toWeb(
+    createReadStream(file, { start, end }),
+  ) as ReadableStream;
+  return c.body(body, range ? 206 : 200);
+}
+api.get("/assets/:id/:kind", (c) => {
+  const a = asset(c, c.req.param("id"));
+  if (a.state !== "ready") fail(404, "Source unavailable.");
+  return serveFile(
+    c,
+    a.id,
+    c.req.param("kind") === "thumbnail" ? "thumbnail.jpg" : preview(a),
+  );
+});
+api.get("/exports/:id/download", (c) => {
+  const j = job(c, c.req.param("id"));
+  if (j.state !== "ready") fail(404, "Export unavailable.");
+  return serveFile(c, j.id, output(j), true);
+});
+
+async function expire() {
+  for (const a of uploads.all()) {
+    if (a.state === "uploading" && Date.now() - a.created > 86400000) {
+      await exclusive(a.id, async () => {
+        if (
+          uploads.get(a.id)?.state !== "uploading" ||
+          [...locks].some((k) => k.startsWith(a.id + ":"))
+        )
+          return;
+        await files.discard(a);
+        uploads.delete(a.id);
+      });
+    }
+  }
+}
+serve({ fetch: api.fetch, hostname: "127.0.0.1", port }, () => {
+  recover();
+  startBroker();
+  console.log(
+    "Cutroom media service • " + files.mode + " • http://127.0.0.1:" + port,
+  );
+  void expire().catch(console.error);
+  setInterval(() => void expire().catch(console.error), 3600000).unref();
+});

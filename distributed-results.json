@@ -1,0 +1,241 @@
+{
+  "started": "2026-12-26T03:43:40.951Z",
+  "cpu": "AMD Ryzen 7 170 with Radeon Graphics",
+  "logical": 16,
+  "ram": 16452861952,
+  "node": "v26.5.0",
+  "storage": "disk",
+  "hosts": 1,
+  "supervisors": 2,
+  "maxWorkers": 4,
+  "video": "1 second H.264 720p30 + AAC",
+  "submitted": 1000,
+  "accepted": 1000,
+  "verified": 1000,
+  "failed": 0,
+  "attempts": 1000,
+  "peak": 4,
+  "peakQueued": 996,
+  "distinctWorkersObserved": 4,
+  "activePoolsObserved": 2,
+  "admissionMs": {
+    "min": 1321,
+    "p50": 2207,
+    "p95": 2994,
+    "p99": 3063,
+    "max": 3076
+  },
+  "waitMs": {
+    "min": 2414,
+    "p50": 131140,
+    "p95": 249850,
+    "p99": 259144,
+    "max": 261571
+  },
+  "renderMs": {
+    "min": 748,
+    "p50": 984,
+    "p95": 1400,
+    "p99": 1567,
+    "max": 1719
+  },
+  "endToEndMs": {
+    "min": 4573,
+    "p50": 134671,
+    "p95": 254049,
+    "p99": 263499,
+    "max": 265674
+  },
+  "drainMs": 265674,
+  "exportsPerMinute": 225.84069197588022,
+  "timeline": [
+    {
+      "elapsedMs": 3397,
+      "done": 0,
+      "running": 4,
+      "waiting": 996
+    },
+    {
+      "elapsedMs": 17480,
+      "done": 52,
+      "running": 4,
+      "waiting": 944
+    },
+    {
+      "elapsedMs": 32025,
+      "done": 100,
+      "running": 4,
+      "waiting": 896
+    },
+    {
+      "elapsedMs": 44480,
+      "done": 150,
+      "running": 4,
+      "waiting": 846
+    },
+    {
+      "elapsedMs": 58960,
+      "done": 200,
+      "running": 4,
+      "waiting": 796
+    },
+    {
+      "elapsedMs": 72207,
+      "done": 250,
+      "running": 4,
+      "waiting": 746
+    },
+    {
+      "elapsedMs": 84247,
+      "done": 301,
+      "running": 4,
+      "waiting": 695
+    },
+    {
+      "elapsedMs": 96288,
+      "done": 351,
+      "running": 4,
+      "waiting": 645
+    },
+    {
+      "elapsedMs": 108343,
+      "done": 400,
+      "running": 4,
+      "waiting": 596
+    },
+    {
+      "elapsedMs": 120862,
+      "done": 451,
+      "running": 4,
+      "waiting": 545
+    },
+    {
+      "elapsedMs": 135021,
+      "done": 500,
+      "running": 4,
+      "waiting": 496
+    },
+    {
+      "elapsedMs": 148300,
+      "done": 551,
+      "running": 4,
+      "waiting": 445
+    },
+    {
+      "elapsedMs": 159916,
+      "done": 600,
+      "running": 4,
+      "waiting": 396
+    },
+    {
+      "elapsedMs": 171955,
+      "done": 650,
+      "running": 4,
+      "waiting": 346
+    },
+    {
+      "elapsedMs": 184069,
+      "done": 701,
+      "running": 4,
+      "waiting": 295
+    },
+    {
+      "elapsedMs": 195671,
+      "done": 751,
+      "running": 4,
+      "waiting": 245
+    },
+    {
+      "elapsedMs": 207723,
+      "done": 801,
+      "running": 4,
+      "waiting": 195
+    },
+    {
+      "elapsedMs": 223965,
+      "done": 851,
+      "running": 4,
+      "waiting": 145
+    },
+    {
+      "elapsedMs": 241777,
+      "done": 900,
+      "running": 4,
+      "waiting": 96
+    },
+    {
+      "elapsedMs": 254231,
+      "done": 950,
+      "running": 4,
+      "waiting": 46
+    },
+    {
+      "elapsedMs": 265810,
+      "done": 1000,
+      "running": 0,
+      "waiting": 0
+    }
+  ],
+  "events": [
+    {
+      "node": "764ca1ee-2b73-49f5-89f6-e14174adcb7f",
+      "event": "start",
+      "count": 0,
+      "time": 1798256620849
+    },
+    {
+      "node": "3638e68a-c32f-43e3-9ad7-b035ca504dd6",
+      "event": "start",
+      "count": 0,
+      "time": 1798256620873
+    },
+    {
+      "node": "764ca1ee-2b73-49f5-89f6-e14174adcb7f",
+      "event": "spawn",
+      "count": 1,
+      "time": 1798256622480
+    },
+    {
+      "node": "764ca1ee-2b73-49f5-89f6-e14174adcb7f",
+      "event": "spawn",
+      "count": 2,
+      "time": 1798256622500
+    },
+    {
+      "node": "3638e68a-c32f-43e3-9ad7-b035ca504dd6",
+      "event": "spawn",
+      "count": 1,
+      "time": 1798256622528
+    },
+    {
+      "node": "3638e68a-c32f-43e3-9ad7-b035ca504dd6",
+      "event": "spawn",
+      "count": 2,
+      "time": 1798256622547
+    },
+    {
+      "node": "764ca1ee-2b73-49f5-89f6-e14174adcb7f",
+      "event": "exit",
+      "count": 1,
+      "time": 1798256888727
+    },
+    {
+      "node": "3638e68a-c32f-43e3-9ad7-b035ca504dd6",
+      "event": "exit",
+      "count": 1,
+      "time": 1798256888727
+    },
+    {
+      "node": "764ca1ee-2b73-49f5-89f6-e14174adcb7f",
+      "event": "exit",
+      "count": 0,
+      "time": 1798256888996
+    },
+    {
+      "node": "3638e68a-c32f-43e3-9ad7-b035ca504dd6",
+      "event": "exit",
+      "count": 0,
+      "time": 1798256889268
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "info": {
+    "cpu": "AMD Ryzen 7 170 with Radeon Graphics",
+    "logical": 16,
+    "ram": 16452861952,
+    "system": "10.0.26300",
+    "node": "v26.5.0",
+    "ffmpeg": "ffmpeg version 9.0-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers",
+    "started": "2026-12-26T03:06:34.942Z"
+  },
+  "sources": [
+    {
+      "name": "source.mp4",
+      "bytes": 40660916,
+      "uploadMs": 1007,
+      "prepareMs": 13776,
+      "proxyBytes": 5057586
+    }
+  ],
+  "rows": [
+    {
+      "label": "720p",
+      "frames": 1800,
+      "renderMs": 19930,
+      "downloadMs": 148,
+      "bytes": 16295904,
+      "fps": 90.32
+    },
+    {
+      "label": "1080p",
+      "frames": 1800,
+      "renderMs": 43107,
+      "downloadMs": 423,
+      "bytes": 48892188,
+      "fps": 41.76
+    },
+    {
+      "label": "720p",
+      "frames": 1800,
+      "renderMs": 19549,
+      "downloadMs": 126,
+      "bytes": 16295904,
+      "fps": 92.08
+    },
+    {
+      "label": "1080p",
+      "frames": 1800,
+      "renderMs": 40291,
+      "downloadMs": 402,
+      "bytes": 48892188,
+      "fps": 44.67
+    },
+    {
+      "label": "720p",
+      "frames": 1800,
+      "renderMs": 19267,
+      "downloadMs": 121,
+      "bytes": 16295904,
+      "fps": 93.42
+    },
+    {
+      "label": "1080p",
+      "frames": 1800,
+      "renderMs": 41920,
+      "downloadMs": 359,
+      "bytes": 48892188,
+      "fps": 42.94
+    }
+  ]
+}

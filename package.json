@@ -1,0 +1,57 @@
+{
+  "name": "cutroom",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "claim:legacy": "node --env-file-if-exists=.env.media --import tsx scripts/claim-legacy.mjs",
+    "test:accounts": "node --import tsx scripts/accounts.mjs",
+    "test:memory": "node --import tsx --test scripts/memory.test.mjs",
+    "benchmark:minute": "node --import tsx scripts/accounts.mjs --minute",
+    "benchmark:cloud": "node --env-file-if-exists=.env.benchmark --import tsx scripts/accounts.mjs --cloud",
+    "test:queue": "node --import tsx scripts/thousand.mjs --faults",
+    "workers": "node --env-file-if-exists=.env.workers --import tsx server/pool.ts",
+    "benchmark:1000": "node --import tsx scripts/thousand.mjs",
+    "test:pipeline": "node --import tsx scripts/pipeline.mjs",
+    "benchmark": "node --import tsx scripts/pipeline.mjs --benchmark",
+    "benchmark:concurrent": "node --import tsx scripts/pipeline.mjs --concurrent",
+    "test:r2": "node --import tsx scripts/pipeline.mjs --r2-local",
+    "test:r2:live": "node --env-file-if-exists=.env.media --import tsx scripts/pipeline.mjs --r2-live",
+    "benchmark:r2": "node --import tsx scripts/pipeline.mjs --r2-local --concurrent",
+    "benchmark:r2:live": "node --env-file-if-exists=.env.media --import tsx scripts/pipeline.mjs --r2-live --concurrent",
+    "dev": "concurrently -k -n media,web \"npm run media\" \"npm run web\"",
+    "media": "node --env-file-if-exists=.env.media --import tsx server/main.ts",
+    "format": "prettier --write app server shared",
+    "web": "next dev --hostname 127.0.0.1",
+    "build": "next build",
+    "start": "concurrently -k -n media,web \"npm run media\" \"next start -H 127.0.0.1\""
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1197.0",
+    "@aws-sdk/s3-request-presigner": "3.1197.0",
+    "@fontsource-variable/jetbrains-mono": "6.0.0",
+    "@fontsource-variable/manrope": "6.0.0",
+    "@hono/node-server": "2.2.0",
+    "@remotion/player": "4.0.551",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "concurrently": "10.1.0",
+    "hono": "5.0.5",
+    "koffi": "3.5.1",
+    "lucide-react": "1.96.0",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.551",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261217.1",
+    "prettier": "3.10.3"
+  }
+}

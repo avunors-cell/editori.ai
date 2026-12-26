@@ -1,0 +1,15 @@
+node_modules/
+.next/
+*.tsbuildinfo
+next-env.d.ts
+.cutroom/
+.env*
+!.env.example
+!.env.workers.example
+*.log
+.taste-skill/
+.wrangler/
+.vercel/
+.mcp.json
+supabase/.temp/
+.dev.vars

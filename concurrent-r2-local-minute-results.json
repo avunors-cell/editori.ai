@@ -1,0 +1,50 @@
+{
+  "info": {
+    "cpu": "AMD Ryzen 7 170 with Radeon Graphics           ",
+    "logical": 16,
+    "ram": 16452861952,
+    "system": "10.0.26300",
+    "node": "v26.5.0",
+    "started": "2026-12-26T03:32:29.947Z",
+    "seconds": 60,
+    "storage": "r2-local"
+  },
+  "sources": [
+    {
+      "name": "motion.mp4",
+      "bytes": 41333690,
+      "uploadMs": 4336,
+      "prepareMs": 17123,
+      "proxyBytes": 5137846
+    }
+  ],
+  "rows": [
+    {
+      "workers": 4,
+      "clients": 4,
+      "peak": 4,
+      "verified": 4,
+      "rejected": 0,
+      "batchMs": 80847,
+      "times": [
+        {
+          "startedMs": 81,
+          "readyMs": 80847
+        },
+        {
+          "startedMs": 81,
+          "readyMs": 80847
+        },
+        {
+          "startedMs": 81,
+          "readyMs": 80847
+        },
+        {
+          "startedMs": 81,
+          "readyMs": 80847
+        }
+      ],
+      "outputSecondsPerSecond": 2.969
+    }
+  ]
+}
