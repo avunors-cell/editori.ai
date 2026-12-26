@@ -30,11 +30,11 @@ const positive = (key: string, fallback: number) =>
     .max(Number.MAX_SAFE_INTEGER)
     .parse(process.env[key] ?? fallback);
 export const limits = {
-  bytes: positive("CUTROOM_STORAGE_BYTES", 500_000_000),
-  mp4: positive("CUTROOM_VIDEO_LIMIT", 3),
-  png: positive("CUTROOM_FRAME_LIMIT", 30),
-  active: positive("CUTROOM_ACTIVE_LIMIT", 1),
-  uploads: positive("CUTROOM_UPLOAD_LIMIT", 2),
+  bytes: positive("EDITORI_STORAGE_BYTES", 500_000_000),
+  mp4: positive("EDITORI_VIDEO_LIMIT", 3),
+  png: positive("EDITORI_FRAME_LIMIT", 30),
+  active: positive("EDITORI_ACTIVE_LIMIT", 1),
+  uploads: positive("EDITORI_UPLOAD_LIMIT", 2),
 };
 sqlite?.exec(`
 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,salt TEXT NOT NULL,verifier BLOB NOT NULL,draft TEXT);
@@ -144,8 +144,11 @@ const credentials = z
     password: z.string().min(12, "Use at least 12 characters.").max(256),
   })
   .strict();
-const cookie = "cutroom_sid";
-const sessionHash = (c: Context) => hash(getCookie(c, cookie) || "");
+const cookie = "editori_sid";
+const legacyCookie = "cutroom_sid";
+const sessionValue = (c: Context) =>
+  getCookie(c, cookie) ?? getCookie(c, legacyCookie);
+const sessionHash = (c: Context) => hash(sessionValue(c) || "");
 const sessionLifetime = 7 * 86400;
 const recent: number[] = [];
 let busy = 0;
@@ -186,7 +189,7 @@ async function managedCredentials(
     const { error } = await auth.signUp({
       email,
       password,
-      options: { emailRedirectTo: process.env.CUTROOM_WEB_ORIGIN },
+      options: { emailRedirectTo: process.env.EDITORI_WEB_ORIGIN },
     });
     if (error && error.code !== "user_already_exists")
       throw new HTTPException(error.status === 429 ? 429 : 400, {
@@ -316,13 +319,15 @@ export function installAccounts(
           secure,
           maxAge: sessionLifetime,
         });
+        if (getCookie(c, legacyCookie))
+          deleteCookie(c, legacyCookie, { path: "/v1", secure });
         return c.json({ id, name });
       } finally {
         busy--;
       }
     });
   api.use("*", async (c, next) => {
-    const value = getCookie(c, cookie);
+    const value = sessionValue(c);
     if (!value || !/^[a-f0-9]{64}$/.test(value)) return deny();
     const user = await db.get(
       "SELECT a.id,a.name FROM accounts a JOIN sessions s ON a.id=s.owner WHERE s.token=? AND s.expires>?" +
@@ -352,6 +357,8 @@ export function installAccounts(
   api.post("/auth/logout", async (c) => {
     await db.run("DELETE FROM sessions WHERE token=?", sessionHash(c));
     deleteCookie(c, cookie, { path: "/v1", secure });
+    if (getCookie(c, legacyCookie))
+      deleteCookie(c, legacyCookie, { path: "/v1", secure });
     return c.body(null, 204);
   });
   api.post("/draft", async (c) => {

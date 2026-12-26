@@ -1,19 +1,20 @@
+import "../server/environment.ts";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import pg from "pg";
 
 const source = process.argv[2];
-const url = process.env.CUTROOM_DATABASE_URL;
+const url = process.env.EDITORI_DATABASE_URL;
 if (!source || !url)
-  throw Error("Provide a SQLite backup path and CUTROOM_DATABASE_URL.");
+  throw Error("Provide a SQLite backup path and EDITORI_DATABASE_URL.");
 const db = new DatabaseSync(source, { readOnly: true });
 const pgClient = new pg.Client({
   connectionString: url,
   ssl: {
     rejectUnauthorized: true,
-    ca: process.env.CUTROOM_DATABASE_CA_FILE
-      ? readFileSync(process.env.CUTROOM_DATABASE_CA_FILE)
+    ca: process.env.EDITORI_DATABASE_CA_FILE
+      ? readFileSync(process.env.EDITORI_DATABASE_CA_FILE)
       : undefined,
   },
 });

@@ -1,3 +1,4 @@
+import "../server/environment.ts";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { spawn, execFileSync } from "node:child_process";
@@ -15,13 +16,13 @@ const cloud = process.argv.includes("--cloud"),
   minute = cloud || process.argv.includes("--minute");
 if (
   cloud &&
-  (!process.env.CUTROOM_BROKER_PORT ||
-    !(process.env.CUTROOM_WORKER_TOKEN?.length >= 32))
+  (!process.env.EDITORI_BROKER_PORT ||
+    !(process.env.EDITORI_WORKER_TOKEN?.length >= 32))
 )
   throw Error(
     "Set a dedicated benchmark broker port and private token in .env.benchmark.",
   );
-const root = mkdtempSync(join(tmpdir(), "cutroom-users-"));
+const root = mkdtempSync(join(tmpdir(), "editori-users-"));
 const socket = createServer();
 socket.listen(0, "127.0.0.1");
 await once(socket, "listening");
@@ -30,25 +31,25 @@ socket.close();
 const base = "http://127.0.0.1:" + port + "/v1";
 const env = {
   ...process.env,
-  CUTROOM_DATA: root,
-  CUTROOM_PORT: String(port),
-  CUTROOM_CONCURRENCY: "4",
-  CUTROOM_NODE_LIMIT: "4",
-  CUTROOM_POOL_LOG: minute ? "1" : "0",
-  CUTROOM_ACTIVE_LIMIT: "1",
-  CUTROOM_VIDEO_LIMIT: minute ? "3" : "1",
-  CUTROOM_FRAME_LIMIT: "1",
-  CUTROOM_STORAGE_BYTES: minute ? "500000000" : "2000000",
-  CUTROOM_UPLOAD_LIMIT: "2",
-  CUTROOM_QUEUE_LIMIT: "1000",
-  CUTROOM_REMOTE_ONLY: cloud ? "1" : "0",
+  EDITORI_DATA: root,
+  EDITORI_PORT: String(port),
+  EDITORI_CONCURRENCY: "4",
+  EDITORI_NODE_LIMIT: "4",
+  EDITORI_POOL_LOG: minute ? "1" : "0",
+  EDITORI_ACTIVE_LIMIT: "1",
+  EDITORI_VIDEO_LIMIT: minute ? "3" : "1",
+  EDITORI_FRAME_LIMIT: "1",
+  EDITORI_STORAGE_BYTES: minute ? "500000000" : "2000000",
+  EDITORI_UPLOAD_LIMIT: "2",
+  EDITORI_QUEUE_LIMIT: "1000",
+  EDITORI_REMOTE_ONLY: cloud ? "1" : "0",
 };
 if (!cloud) {
-  delete env.CUTROOM_BROKER_PORT;
-  delete env.CUTROOM_WORKER_TOKEN;
+  delete env.EDITORI_BROKER_PORT;
+  delete env.EDITORI_WORKER_TOKEN;
 }
 for (const key of Object.keys(env))
-  if (key.startsWith("R2_") || key === "CUTROOM_R2_SIMULATOR") delete env[key];
+  if (key.startsWith("R2_") || key === "EDITORI_R2_SIMULATOR") delete env[key];
 const hash = (b) => createHash("sha256").update(b).digest("hex");
 let suite;
 const ff = (...args) =>
@@ -76,7 +77,7 @@ async function http(
   extra = {},
 ) {
   const headers = {
-    "X-Cutroom": "1",
+    "X-Editori": "1",
     ...(user.cookie ? { Cookie: user.cookie } : {}),
     ...extra,
   };
@@ -169,6 +170,9 @@ async function wait(u, id) {
   throw Error("Timed out waiting for workers");
 }
 async function protect(a, b, data) {
+  assert.match(a.cookie, /^editori_sid=/);
+  const legacy = { cookie: a.cookie.replace("editori_sid=", "cutroom_sid=") };
+  assert.equal((await http(legacy, "/auth/session")).id, a.id);
   await http({}, "/library", null, 401);
   await http({}, "/auth/login", { name: a.name, password: randomUUID() }, 401);
   await http(
@@ -273,7 +277,7 @@ async function benchmark(users, data) {
   for (const [i, j] of jobs.entries()) {
     const path = join(root, "out" + i + ".mp4");
     const r = await fetch(base + "/exports/" + j.id + "/download", {
-      headers: { Cookie: users[i].cookie, "X-Cutroom": "1" },
+      headers: { Cookie: users[i].cookie, "X-Editori": "1" },
     });
     assert.equal(r.status, 200);
     await pipeline(r.body, createWriteStream(path));

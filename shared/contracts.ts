@@ -29,6 +29,7 @@ export type Metadata = {
   sha256: string;
 };
 export type Asset = z.infer<typeof intent> & {
+  objectPrefix?: "editori";
   owner: string;
   created: number;
   state: "uploading" | "queued" | "processing" | "ready" | "failed";
@@ -117,6 +118,7 @@ export function captionStyle(edit: Draft) {
   };
 }
 export type Job = {
+  objectPrefix?: "editori";
   owner: string;
   id: string;
   created: number;

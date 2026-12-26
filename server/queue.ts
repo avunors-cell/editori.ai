@@ -78,12 +78,12 @@ export const output = (j: Job) => j.artifact ?? "result." + j.draft.format;
 export const working = (j: Job) =>
   j.state === "rendering" || j.state === "queued";
 
-export const concurrency = Number(process.env.CUTROOM_CONCURRENCY ?? 2);
+export const concurrency = Number(process.env.EDITORI_CONCURRENCY ?? 2);
 if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64)
-  throw Error("CUTROOM_CONCURRENCY must be an integer from 1 to 64");
-export const maxExports = Number(process.env.CUTROOM_QUEUE_LIMIT ?? 1000);
+  throw Error("EDITORI_CONCURRENCY must be an integer from 1 to 64");
+export const maxExports = Number(process.env.EDITORI_QUEUE_LIMIT ?? 1000);
 if (!Number.isInteger(maxExports) || maxExports < 1 || maxExports > 10000)
-  throw Error("CUTROOM_QUEUE_LIMIT must be between 1 and 10000");
+  throw Error("EDITORI_QUEUE_LIMIT must be between 1 and 10000");
 sqlite?.exec(
   "CREATE INDEX IF NOT EXISTS queue_state ON records(kind,json_extract(body,'$.state'),json_extract(body,'$.created'))",
 );
@@ -95,7 +95,7 @@ export const outstanding = async () =>
         " IN ('queued','rendering')",
     ))!.n,
   );
-export const leaseMs = Number(process.env.CUTROOM_LEASE_MS ?? 30000);
+export const leaseMs = Number(process.env.EDITORI_LEASE_MS ?? 30000);
 if (!Number.isInteger(leaseMs) || leaseMs < 2000 || leaseMs > 300000)
   throw Error("Invalid lease duration");
 export type Lease = {
@@ -136,7 +136,7 @@ export async function claim(worker: string) {
 }
 async function retry(job: Job, permanent = false) {
   if (job.artifact) {
-    void removePublished(job.id, job.artifact).catch((e) =>
+    void removePublished(job, job.artifact).catch((e) =>
       console.error(message(e)),
     );
     delete job.artifact;
@@ -213,9 +213,9 @@ async function ingest(a: Upload, signal: AbortSignal) {
         );
       }),
     );
-    await publish(a.id, "thumbnail.jpg", thumb, "image/jpeg", signal);
+    await publish(a, "thumbnail.jpg", thumb, "image/jpeg", signal);
     await publish(
-      a.id,
+      a,
       preview(a),
       proxy,
       image ? "image/png" : "video/mp4",

@@ -1,3 +1,4 @@
+import "./environment";
 import { createWriteStream, createReadStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,11 +17,11 @@ import type { Job, Metadata } from "../shared/contracts";
 import { canClaim } from "./memory";
 
 const {
-  CUTROOM_BROKER_URL: url,
-  CUTROOM_WORKER_TOKEN: token,
-  CUTROOM_WORKER_ID: worker,
+  EDITORI_BROKER_URL: url,
+  EDITORI_WORKER_TOKEN: token,
+  EDITORI_WORKER_ID: worker,
 } = process.env;
-const idleMs = Number(process.env.CUTROOM_IDLE_MS ?? 4000);
+const idleMs = Number(process.env.EDITORI_IDLE_MS ?? 4000);
 let retire = false;
 process.on("message", (m) => {
   if (m === "drain") retire = true;
@@ -85,7 +86,7 @@ async function run({ job, token: lease, assets, leaseMs }: Task) {
   const timer = setInterval(beat, Math.min(750, Math.floor(leaseMs / 3)));
   let scratch;
   try {
-    scratch = await mkdtemp(join(tmpdir(), "cutroom-render-"));
+    scratch = await mkdtemp(join(tmpdir(), "editori-render-"));
     const sources = new Map<string, Source>();
     for (const { id, meta } of assets) {
       let r = await call(prefix + "source/" + id, "GET", signal, headers);

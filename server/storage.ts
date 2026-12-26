@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { mkdir, readdir, rename, stat, unlink, open } from "node:fs/promises";
 import { randomUUID, createHash } from "node:crypto";
 import { resolve, join } from "node:path";
@@ -20,7 +20,6 @@ import { HTTPException } from "hono/http-exception";
 import { PART, partLength, type Part, type Asset } from "../shared/contracts";
 import { digest } from "./media";
 
-export const root = resolve(process.env.CUTROOM_DATA || ".cutroom");
 export const path = (id: string, leaf: string) => join(root, id, leaf);
 const {
   R2_ACCOUNT_ID: account,
@@ -28,7 +27,7 @@ const {
   R2_SECRET_ACCESS_KEY: secret,
   R2_BUCKET: bucket,
 } = process.env;
-const simulator = process.env.CUTROOM_R2_SIMULATOR;
+const simulator = process.env.EDITORI_R2_SIMULATOR;
 if (
   simulator &&
   (!/^http:\/\/127\.0\.0\.1:\d+\/cdn-cgi\/local\/r2\/s3$/.test(simulator) ||
@@ -54,9 +53,22 @@ const r2 = account
     })
   : undefined;
 export const mode = r2 ? "r2" : "disk";
-const loc = (id: string, leaf = "source") => ({
+const catalogue = mode + ".sqlite";
+export const root = resolve(
+  process.env.EDITORI_DATA ||
+    (!existsSync(join(".editori", catalogue)) &&
+    existsSync(join(".cutroom", catalogue))
+      ? ".cutroom"
+      : ".editori"),
+);
+
+// Only records created before the rename lack a prefix. Keep their object
+// keys stable, including partially uploaded files and in-flight exports.
+export type StoredFile = Pick<Asset, "id" | "objectPrefix">;
+export const objectPrefix = r2 ? ("editori" as const) : undefined;
+const loc = ({ id, objectPrefix }: StoredFile, leaf = "source") => ({
   Bucket: bucket,
-  Key: "cutroom/" + id + "/" + leaf,
+  Key: (objectPrefix ?? "cutroom") + "/" + id + "/" + leaf,
 });
 export const folder = async (id: string) => {
   await mkdir(join(root, id), { recursive: true });
@@ -68,14 +80,14 @@ export async function initiate(id: string) {
   if (!r2) return;
   const x = await r2.send(
     new CreateMultipartUploadCommand({
-      ...loc(id),
+      ...loc({ id, objectPrefix }),
       ContentType: "application/octet-stream",
     }),
   );
   if (!x.UploadId) throw Error("Could not start remote upload");
   return x.UploadId;
 }
-const multipart = (a: Upload) => ({ ...loc(a.id), UploadId: a.remoteId });
+const multipart = (a: Upload) => ({ ...loc(a), UploadId: a.remoteId });
 export async function sign(a: Upload, number: number) {
   if (!r2) return;
   return getSignedUrl(
@@ -175,8 +187,7 @@ export async function assembled(a: Upload) {
   if (!r2) return (await exists(path(a.id, "source"))) === a.bytes;
   try {
     return (
-      (await r2.send(new HeadObjectCommand(loc(a.id)))).ContentLength ===
-      a.bytes
+      (await r2.send(new HeadObjectCommand(loc(a)))).ContentLength === a.bytes
     );
   } catch (e: any) {
     if (e.$metadata?.httpStatusCode === 404) return false;
@@ -245,7 +256,7 @@ export async function analysisSource(
 ) {
   const leaf = a.meta!.kind === "image" ? "preview.png" : "preview.mp4";
   if (!r2) return { file: path(a.id, leaf), bytes: 0 };
-  const res = await r2.send(new GetObjectCommand(loc(a.id, leaf)), {
+  const res = await r2.send(new GetObjectCommand(loc(a, leaf)), {
     abortSignal: signal,
   });
   const bytes = res.ContentLength;
@@ -266,7 +277,7 @@ export async function analysisSource(
 export async function fetchSource(a: Upload, signal: AbortSignal) {
   const file = path(a.id, "source");
   if (r2 && (await exists(file)) !== a.bytes) {
-    const res = await r2.send(new GetObjectCommand(loc(a.id)), {
+    const res = await r2.send(new GetObjectCommand(loc(a)), {
       abortSignal: signal,
     });
     if (!res.Body || res.ContentLength !== a.bytes)
@@ -313,7 +324,7 @@ export async function fetchSource(a: Upload, signal: AbortSignal) {
   return file;
 }
 export async function publish(
-  id: string,
+  file: StoredFile,
   leaf: string,
   tmp: string,
   type: string,
@@ -322,13 +333,13 @@ export async function publish(
   if (r2) {
     await r2.send(
       new PutObjectCommand({
-        ...loc(id, leaf),
+        ...loc(file, leaf),
         Body: createReadStream(tmp),
         ContentType: type,
         ContentDisposition:
           leaf.startsWith("result.") || leaf.startsWith("result-")
-            ? 'attachment; filename="cutroom-' +
-              id.slice(0, 8) +
+            ? 'attachment; filename="editori-' +
+              file.id.slice(0, 8) +
               "." +
               leaf.split(".").pop() +
               '"'
@@ -338,15 +349,15 @@ export async function publish(
       { abortSignal: signal },
     );
     await remove(tmp);
-  } else await rename(tmp, path(id, leaf));
+  } else await rename(tmp, path(file.id, leaf));
 }
-export function signedRead(id: string, leaf: string, head: boolean) {
+export function signedRead(file: StoredFile, leaf: string, head: boolean) {
   if (!r2) return;
   return getSignedUrl(
     r2,
     head
-      ? new HeadObjectCommand(loc(id, leaf))
-      : new GetObjectCommand(loc(id, leaf)),
+      ? new HeadObjectCommand(loc(file, leaf))
+      : new GetObjectCommand(loc(file, leaf)),
     { expiresIn: 600 },
   );
 }
@@ -365,16 +376,16 @@ export async function discard(a: Upload) {
     "preview.mp4",
     "preview.png",
   ]) {
-    if (r2) await r2.send(new DeleteObjectCommand(loc(a.id, leaf)));
+    if (r2) await r2.send(new DeleteObjectCommand(loc(a, leaf)));
     await remove(path(a.id, leaf));
   }
   await remove(path(a.id, "source.tmp"));
 }
-export async function removePublished(id: string, leaf: string) {
-  if (r2) await r2.send(new DeleteObjectCommand(loc(id, leaf)));
-  else await remove(path(id, leaf));
+export async function removePublished(file: StoredFile, leaf: string) {
+  if (r2) await r2.send(new DeleteObjectCommand(loc(file, leaf)));
+  else await remove(path(file.id, leaf));
 }
-export async function eraseResult(id: string, leaf: string) {
-  await removePublished(id, leaf);
-  await clearScratch(id);
+export async function eraseResult(file: StoredFile, leaf: string) {
+  await removePublished(file, leaf);
+  await clearScratch(file.id);
 }

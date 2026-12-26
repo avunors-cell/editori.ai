@@ -5,12 +5,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { budget, workerMiB, availableMiB } from "./memory";
 
 export async function scale(url: string, token: string) {
-  const max = Number(process.env.CUTROOM_NODE_LIMIT ?? 4);
+  const max = Number(process.env.EDITORI_NODE_LIMIT ?? 4);
   if (!Number.isInteger(max) || max < 1 || max > 64)
-    throw Error("Invalid CUTROOM_NODE_LIMIT");
-  const idle = Number(process.env.CUTROOM_IDLE_MS ?? 4000);
+    throw Error("Invalid EDITORI_NODE_LIMIT");
+  const idle = Number(process.env.EDITORI_IDLE_MS ?? 4000);
   if (!Number.isInteger(idle) || idle < 1000 || idle > 300000)
-    throw Error("CUTROOM_IDLE_MS must be 1000 to 300000");
+    throw Error("EDITORI_IDLE_MS must be 1000 to 300000");
   const children = new Set<ChildProcess>();
   const host = createHash("sha256")
     .update(hostname())
@@ -18,7 +18,7 @@ export async function scale(url: string, token: string) {
     .slice(0, 12);
   const node = host + "_" + randomUUID().slice(0, 20);
   const log = (event: string) => {
-    if (process.env.CUTROOM_POOL_LOG === "1")
+    if (process.env.EDITORI_POOL_LOG === "1")
       console.log(
         JSON.stringify({
           node,
@@ -71,14 +71,14 @@ export async function scale(url: string, token: string) {
             windowsHide: true,
             env: {
               ...process.env,
-              CUTROOM_BROKER_URL: url,
-              CUTROOM_WORKER_TOKEN: token,
-              CUTROOM_WORKER_ID: node + "_" + randomUUID(),
+              EDITORI_BROKER_URL: url,
+              EDITORI_WORKER_TOKEN: token,
+              EDITORI_WORKER_ID: node + "_" + randomUUID(),
               R2_SECRET_ACCESS_KEY: undefined,
               R2_ACCESS_KEY_ID: undefined,
               GEMINI_API_KEY: undefined,
-              CUTROOM_DATABASE_URL: undefined,
-              CUTROOM_PROXY_TOKEN: undefined,
+              EDITORI_DATABASE_URL: undefined,
+              EDITORI_PROXY_TOKEN: undefined,
             },
           });
         } catch (error) {

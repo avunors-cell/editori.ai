@@ -5,15 +5,18 @@ import {
   type Job,
   type Part,
 } from "../shared/contracts";
+import { apiOrigin } from "./origin";
 
 const port =
-  typeof window === "undefined" ? (process.env.CUTROOM_PORT ?? "4319") : "4319";
+  typeof window === "undefined"
+    ? (process.env.EDITORI_PORT ?? process.env.CUTROOM_PORT ?? "4319")
+    : "4319";
 const host =
   typeof window !== "undefined" && window.location.hostname === "localhost"
     ? "localhost"
     : "127.0.0.1";
-export const api = process.env.NEXT_PUBLIC_CUTROOM_API_ORIGIN
-  ? new URL("/v1", process.env.NEXT_PUBLIC_CUTROOM_API_ORIGIN).href
+export const api = apiOrigin
+  ? new URL("/v1", apiOrigin).href
   : "http://" + host + ":" + port + "/v1";
 export type Account = {
   id: string;
@@ -63,7 +66,7 @@ export async function request<T = unknown>(
     signal,
     headers: {
       ...(workspace ? { "X-Workspace": workspace } : {}),
-      ...(data ? { "Content-Type": "application/json", "X-Cutroom": "1" } : {}),
+      ...(data ? { "Content-Type": "application/json", "X-Editori": "1" } : {}),
     },
     body: data ? JSON.stringify(data) : undefined,
   });
@@ -73,7 +76,7 @@ export async function request<T = unknown>(
     workspace === expectedWorkspace &&
     typeof window !== "undefined"
   )
-    window.dispatchEvent(new Event("cutroom-logout"));
+    window.dispatchEvent(new Event("editori-logout"));
   if (!r.ok)
     throw new Error(
       (await r.json().catch(() => null))?.error || "Media request failed.",

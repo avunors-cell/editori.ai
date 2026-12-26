@@ -1,3 +1,4 @@
+import "../server/environment.ts";
 import { testSession } from "./test-session.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -29,18 +30,18 @@ if (
     (k) => process.env["R2_" + k],
   ) ||
     localR2 ||
-    process.env.CUTROOM_R2_SIMULATOR)
+    process.env.EDITORI_R2_SIMULATOR)
 )
   throw Error("Live tests require all four R2 settings and no simulator.");
 let simulator;
 const webPort = live ? process.env.PORT || "3000" : "3001";
 let slots = 1;
-const root = mkdtempSync(join(tmpdir(), "cutroom-suite-"));
+const root = mkdtempSync(join(tmpdir(), "editori-suite-"));
 const file = (x) => join(root, x);
 const socket = createServer();
 socket.listen(0, "127.0.0.1");
 await once(socket, "listening");
-process.env.CUTROOM_PORT = String(socket.address().port);
+process.env.EDITORI_PORT = String(socket.address().port);
 socket.unref();
 const { api, upload, request } = await import("../app/client.ts");
 const signIn = testSession(api);
@@ -66,19 +67,19 @@ const rows = [],
   sources = [];
 let server;
 async function start() {
-  const env = { ...process.env, CUTROOM_DATA: root, PORT: webPort };
-  env.CUTROOM_CONCURRENCY = String(slots);
-  env.CUTROOM_QUEUE_LIMIT = "4";
-  env.CUTROOM_VIDEO_LIMIT = "100";
-  env.CUTROOM_ACTIVE_LIMIT = "6";
-  env.CUTROOM_FRAME_LIMIT = "100";
-  delete env.CUTROOM_WORKER_TOKEN;
-  delete env.CUTROOM_BROKER_PORT;
-  delete env.CUTROOM_REMOTE_ONLY;
-  env.CUTROOM_NODE_LIMIT = String(slots);
+  const env = { ...process.env, EDITORI_DATA: root, PORT: webPort };
+  env.EDITORI_CONCURRENCY = String(slots);
+  env.EDITORI_QUEUE_LIMIT = "4";
+  env.EDITORI_VIDEO_LIMIT = "100";
+  env.EDITORI_ACTIVE_LIMIT = "6";
+  env.EDITORI_FRAME_LIMIT = "100";
+  delete env.EDITORI_WORKER_TOKEN;
+  delete env.EDITORI_BROKER_PORT;
+  delete env.EDITORI_REMOTE_ONLY;
+  env.EDITORI_NODE_LIMIT = String(slots);
   if (!live) {
     for (const k of Object.keys(env))
-      if (k.startsWith("R2_") || k === "CUTROOM_R2_SIMULATOR") delete env[k];
+      if (k.startsWith("R2_") || k === "EDITORI_R2_SIMULATOR") delete env[k];
   }
   if (localR2) {
     if (!simulator) {
@@ -94,7 +95,7 @@ async function start() {
           "export default {fetch(){return new Response(null,{status:404})}}",
         r2Buckets: {
           MEDIA: {
-            id: "cutroom-test",
+            id: "editori-test",
             s3Credentials: {
               accessKeyId: "local-key",
               secretAccessKey: "local-secret",
@@ -108,8 +109,8 @@ async function start() {
       R2_ACCOUNT_ID: "local",
       R2_ACCESS_KEY_ID: "local-key",
       R2_SECRET_ACCESS_KEY: "local-secret",
-      R2_BUCKET: "cutroom-test",
-      CUTROOM_R2_SIMULATOR:
+      R2_BUCKET: "editori-test",
+      EDITORI_R2_SIMULATOR:
         (await simulator.ready).origin + "/cdn-cgi/local/r2/s3",
     });
   }
@@ -150,10 +151,14 @@ async function start() {
     headers: {
       Origin: origin,
       "Access-Control-Request-Method": "POST",
-      "Access-Control-Request-Headers": "content-type,x-cutroom",
+      "Access-Control-Request-Headers": "content-type,x-editori",
     },
   });
   assert.equal(preflight.status, 204);
+  assert.match(
+    preflight.headers.get("access-control-allow-headers"),
+    /x-editori/i,
+  );
   assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
   const other = await fetch(api + "/library", {
     headers: {
@@ -239,7 +244,12 @@ async function checkRender(label, edit, audio = false, inspect) {
   const down = now();
   const resp = await fetch(api + "/exports/" + j.id + "/download");
   assert.equal(resp.status, 200);
-  assert.match(resp.headers.get("content-disposition"), /attachment/);
+  assert.match(
+    resp.headers.get("content-disposition"),
+    /attachment; filename="editori-/,
+  );
+  if (useR2)
+    assert(new URL(resp.url).pathname.includes("/editori/" + j.id + "/"));
   const buffer = Buffer.from(await resp.arrayBuffer()),
     downloadMs = elapsed(down);
   assert.equal(j.bytes, buffer.length);
@@ -422,7 +432,7 @@ async function verifyCuts(photo) {
 async function postStatus(path, json, expected) {
   const response = await fetch(api + path, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-cutroom": "1" },
+    headers: { "content-type": "application/json", "x-editori": "1" },
     body: JSON.stringify(json),
   });
   assert.equal(response.status, expected, await response.text());
@@ -808,7 +818,7 @@ async function capacity() {
         batch.map(async (payload) => {
           const response = await fetch(api + "/exports", {
             method: "POST",
-            headers: { "Content-Type": "application/json", "X-Cutroom": "1" },
+            headers: { "Content-Type": "application/json", "X-Editori": "1" },
             body: JSON.stringify(payload),
           });
           const body = await response.json();

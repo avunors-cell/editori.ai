@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { apiOrigin as origin } from "../../origin";
 
 export const runtime = "nodejs";
 
@@ -6,9 +7,10 @@ async function forward(
   request: NextRequest,
   { params }: { params: Promise<{ path: string[] }> },
 ) {
-  const origin = process.env.NEXT_PUBLIC_CUTROOM_API_ORIGIN;
-  const upstream = process.env.CUTROOM_MEDIA_UPSTREAM;
-  const token = process.env.CUTROOM_PROXY_TOKEN;
+  const upstream =
+    process.env.EDITORI_MEDIA_UPSTREAM ?? process.env.CUTROOM_MEDIA_UPSTREAM;
+  const token =
+    process.env.EDITORI_PROXY_TOKEN ?? process.env.CUTROOM_PROXY_TOKEN;
   const headers = new Headers({ "Cache-Control": "private, no-store" });
   const fail = (status: number, error: string) =>
     Response.json({ error }, { status, headers });
@@ -29,11 +31,12 @@ async function forward(
   if (url.protocol !== "https:" || url.origin !== upstream)
     return fail(503, "Invalid media service origin.");
   url.pathname = "/v1/" + path.join("/");
-  const outbound = new Headers({ "X-Cutroom-Proxy": token });
+  const outbound = new Headers({ "X-Editori-Proxy": token });
   for (const name of [
     "Origin",
     "Content-Type",
     "Range",
+    "X-Editori",
     "X-Cutroom",
     "X-Workspace",
     "Sec-Fetch-Site",
@@ -41,9 +44,10 @@ async function forward(
     const value = request.headers.get(name);
     if (value) outbound.set(name, value);
   }
-  const session = request.cookies.get("cutroom_sid")?.value;
-  if (session && /^[a-f0-9]{64}$/.test(session))
-    outbound.set("Cookie", "cutroom_sid=" + session);
+  const session =
+    request.cookies.get("editori_sid") ?? request.cookies.get("cutroom_sid");
+  if (session && /^[a-f0-9]{64}$/.test(session.value))
+    outbound.set("Cookie", session.name + "=" + session.value);
 
   try {
     const body =

@@ -42,7 +42,7 @@ Run `npm run benchmark:minute` for the local version. It replaces `minute-worksp
 The external benchmark requires dedicated worker machines with distinct hostnames. A local-only run cannot pass the external check. The runner uses disk-backed temporary test accounts and a separate coordinator, with no real user files. It measures network transfer to and from the render machines as part of the attempt.
 
 1. Use the same code, Node and FFmpeg versions on the coordinator and at least two authorized cloud machines. Use `npm ci` in each checkout.
-2. On the coordinator create an ignored `.env.benchmark` with a dedicated `CUTROOM_BROKER_PORT` and a new high-entropy `CUTROOM_WORKER_TOKEN` of at least 32 characters. Do not reuse the production secret or port.
+2. On the coordinator create an ignored `.env.benchmark` with a dedicated `EDITORI_BROKER_PORT` and a new high-entropy `EDITORI_WORKER_TOKEN` of at least 32 characters. Do not reuse the production secret or port.
 3. If the benchmark port is 4320, run the following in two separate terminals on the coordinator, replacing the aliases with your SSH destinations. Verify host keys and leave the tunnels open. Each loopback port belongs to its own VM.
 
    ```sh
@@ -50,6 +50,6 @@ The external benchmark requires dedicated worker machines with distinct hostname
    ssh -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:4320:127.0.0.1:4320 worker-b
    ```
 
-   On each machine use the [worker guide](DISTRIBUTED.md) to configure an ignored `.env.workers` file with `CUTROOM_BROKER_URL=http://127.0.0.1:4320`, the same dedicated test token and `CUTROOM_NODE_LIMIT=1`. Start `npm run workers` on both. They retry until the test coordinator starts. Do not open the broker port publicly.
+   On each machine use the [worker guide](DISTRIBUTED.md) to configure an ignored `.env.workers` file with `EDITORI_BROKER_URL=http://127.0.0.1:4320`, the same dedicated test token and `EDITORI_NODE_LIMIT=1`. Start `npm run workers` on both. They retry until the test coordinator starts. Do not open the broker port publicly.
 4. Run `npm run benchmark:cloud` on the coordinator. It disables the embedded pool. It checks that completed jobs came from at least two distinct external hostname fingerprints before saving `minute-external.json`. Fingerprints are operational checks, not cloud identity attestation. Confirm the machines in your provider console.
 5. Stop the test supervisors and private tunnels after the run. The temporary catalogue and local fixtures are removed automatically.

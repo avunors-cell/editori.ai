@@ -27,8 +27,8 @@ function setting(key: string, fallback: number) {
     throw Error("Invalid " + key);
   return value;
 }
-export const workerMiB = setting("CUTROOM_WORKER_MIB", 384);
-const reserveMiB = setting("CUTROOM_RESERVE_MIB", 160);
+export const workerMiB = setting("EDITORI_WORKER_MIB", 384);
+const reserveMiB = setting("EDITORI_RESERVE_MIB", 160);
 export const ingestMiB = 256;
 
 // Charge the entire slot before forking. New children have not yet allocated

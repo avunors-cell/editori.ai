@@ -1,3 +1,4 @@
+import "./environment";
 import { createReadStream } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
@@ -41,7 +42,7 @@ import { startBroker } from "./broker";
 import { serialize } from "./catalogue";
 import { editRequest, proposeEdit } from "./ai-edit";
 
-const port = Number(process.env.CUTROOM_PORT ?? 4319);
+const port = Number(process.env.EDITORI_PORT ?? 4319);
 const api = new Hono<Env>().basePath("/v1");
 function fail(
   status: 400 | 403 | 404 | 409 | 416 | 422 | 429,
@@ -59,13 +60,13 @@ function httpsOrigin(key: string) {
 }
 
 // Hosted staging keeps the media service on loopback behind a trusted proxy.
-const publicApi = httpsOrigin("CUTROOM_PUBLIC_API_ORIGIN");
-const webOrigin = httpsOrigin("CUTROOM_WEB_ORIGIN");
+const publicApi = httpsOrigin("EDITORI_PUBLIC_API_ORIGIN");
+const webOrigin = httpsOrigin("EDITORI_WEB_ORIGIN");
 if (Boolean(publicApi) !== Boolean(webOrigin))
-  throw Error("Set both CUTROOM_PUBLIC_API_ORIGIN and CUTROOM_WEB_ORIGIN.");
+  throw Error("Set both EDITORI_PUBLIC_API_ORIGIN and EDITORI_WEB_ORIGIN.");
 if (publicApi && files.mode !== "r2")
   throw Error("Hosted staging requires private R2 storage.");
-const proxyToken = process.env.CUTROOM_PROXY_TOKEN;
+const proxyToken = process.env.EDITORI_PROXY_TOKEN;
 if (proxyToken && (!publicApi || proxyToken.length < 32))
   throw Error(
     "Configure hosted origins and a proxy token of at least 32 characters.",
@@ -80,7 +81,9 @@ const allowedHosts = publicApi
   : ["127.0.0.1:" + port, "localhost:" + port];
 api.use("*", async (c, next) => {
   if (expectedProxy) {
-    const presented = Buffer.from(c.req.header("X-Cutroom-Proxy") ?? "");
+    const presented = Buffer.from(
+      c.req.header("X-Editori-Proxy") ?? c.req.header("X-Cutroom-Proxy") ?? "",
+    );
     if (
       presented.length !== expectedProxy.length ||
       !timingSafeEqual(presented, expectedProxy)
@@ -101,7 +104,7 @@ api.use("*", async (c, next) => {
     fail(403, "Invalid origin");
   if (
     c.req.method === "POST" &&
-    (c.req.header("x-cutroom") !== "1" ||
+    ((c.req.header("x-editori") ?? c.req.header("x-cutroom")) !== "1" ||
       Number(c.req.header("Content-Length") || 0) > 65536)
   )
     fail(400, "Invalid command.");
@@ -118,6 +121,7 @@ api.use(
     allowHeaders: [
       "Content-Type",
       "X-Part-Digest",
+      "X-Editori",
       "X-Cutroom",
       "X-Workspace",
       "Range",
@@ -217,6 +221,7 @@ api.post("/uploads", async (c) => {
           created: Date.now(),
           state: "uploading",
           progress: 0,
+          objectPrefix: files.objectPrefix,
           remoteId: await files.initiate(a.id),
           remoteParts: files.mode === "r2" ? [] : undefined,
         };
@@ -346,6 +351,7 @@ api.post("/exports", async (c) => {
     (await jobs.owned(owner(c))).filter(working).length,
   );
   const item: Job = {
+    objectPrefix: files.objectPrefix,
     owner: owner(c),
     id,
     draft: edit,
@@ -364,17 +370,18 @@ api.get("/exports/:id", async (c) => c.json(await job(c, c.req.param("id"))));
 api.delete("/exports/:id", async (c) => {
   const j = await job(c, c.req.param("id"));
   if (working(j)) fail(409, "Cancel the export first.");
-  await files.eraseResult(j.id, output(j));
+  await files.eraseResult(j, output(j));
   await jobs.delete(j.id);
   return c.body(null, 204);
 });
 async function serveFile(
   c: Context,
-  id: string,
+  fileRef: files.StoredFile,
   leaf: string,
   download = false,
 ) {
-  const url = await files.signedRead(id, leaf, c.req.method === "HEAD");
+  const { id } = fileRef;
+  const url = await files.signedRead(fileRef, leaf, c.req.method === "HEAD");
   if (url) return c.redirect(url, 302);
   const file = files.path(id, leaf),
     size = await files.exists(file);
@@ -387,7 +394,7 @@ async function serveFile(
   if (download)
     c.header(
       "Content-Disposition",
-      'attachment; filename="cutroom-' + id.slice(0, 8) + "." + ext + '"',
+      'attachment; filename="editori-' + id.slice(0, 8) + "." + ext + '"',
     );
   c.header("Accept-Ranges", "bytes");
   const range = c.req.header("Range");
@@ -416,14 +423,14 @@ api.get("/assets/:id/:kind", async (c) => {
   if (a.state !== "ready") fail(404, "Source unavailable.");
   return serveFile(
     c,
-    a.id,
+    a,
     c.req.param("kind") === "thumbnail" ? "thumbnail.jpg" : preview(a),
   );
 });
 api.get("/exports/:id/download", async (c) => {
   const j = await job(c, c.req.param("id"));
   if (j.state !== "ready") fail(404, "Export unavailable.");
-  return serveFile(c, j.id, output(j), true);
+  return serveFile(c, j, output(j), true);
 });
 
 async function expireUploads() {
@@ -446,7 +453,7 @@ await recover();
 serve({ fetch: api.fetch, hostname: "127.0.0.1", port }, () => {
   startBroker();
   console.log(
-    "Cutroom media service • " + files.mode + " • http://127.0.0.1:" + port,
+    "Editori media service • " + files.mode + " • http://127.0.0.1:" + port,
   );
   void expire().catch(console.error);
   setInterval(() => void expire().catch(console.error), 3600000).unref();

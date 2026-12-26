@@ -1,4 +1,4 @@
-# Cutroom upload and render benchmark
+# Editori upload and render benchmark
 
 ## Final local run, 2026-12-26 UTC
 

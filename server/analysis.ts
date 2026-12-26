@@ -22,7 +22,7 @@ export async function timelineMedia(
   preparing = true;
   let dir;
   try {
-    dir = await mkdtemp(join(tmpdir(), "cutroom-analysis-"));
+    dir = await mkdtemp(join(tmpdir(), "editori-analysis-"));
     const files = new Map<string, Source>();
     let remaining = 512 * 1024 ** 2;
     for (const { asset } of edit.clips) {

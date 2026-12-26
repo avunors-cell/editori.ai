@@ -12,11 +12,11 @@ Media created before the account migration is private and unassigned. The first 
 
 | Setting in .env.media | Default | Accounting |
 | --- | ---: | --- |
-| CUTROOM_STORAGE_BYTES | 500000000 | Original file sizes, including reservations during transfer. Remove an asset to reclaim space. |
-| CUTROOM_VIDEO_LIMIT | 3 | Monthly MP4 exports |
-| CUTROOM_FRAME_LIMIT | 30 | Monthly PNG exports |
-| CUTROOM_ACTIVE_LIMIT | 1 | Accepted exports waiting or rendering per account |
-| CUTROOM_UPLOAD_LIMIT | 2 | Incomplete uploads per account |
+| EDITORI_STORAGE_BYTES | 500000000 | Original file sizes, including reservations during transfer. Remove an asset to reclaim space. |
+| EDITORI_VIDEO_LIMIT | 3 | Monthly MP4 exports |
+| EDITORI_FRAME_LIMIT | 30 | Monthly PNG exports |
+| EDITORI_ACTIVE_LIMIT | 1 | Accepted exports waiting or rendering per account |
+| EDITORI_UPLOAD_LIMIT | 2 | Incomplete uploads per account |
 
 Values must be positive integers. Restart the service to apply changes. Storage counts original files only. Plan additional disk or R2 space for proxies, thumbnails, working files and exports. A full upload session expires after 24 hours if incomplete. Job admission reserves a unit for the UTC calendar month of submission. Completing it settles the unit. Failure or cancellation releases it. Duplicate submissions with the same job ID do not double-charge. Deleting a completed export does not refund that unit. Both video resolutions remain available. These are configurable pilot limits, with no payments or automatic upgrades.
 

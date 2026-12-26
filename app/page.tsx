@@ -105,7 +105,7 @@ function Studio({ account }: { account: Account }) {
   const stop = useRef<AbortController | null>(null),
     pending = useRef<string[]>([]);
   const requestKey = useRef<{ value: string; id: string } | null>(null);
-  const cacheKey = "cutroom.edit." + account.id;
+  const cacheKey = "editori.edit." + account.id;
   const hydrated = useRef<Library["storage"] | null>(null);
   const pendingSeek = useRef<number | null>(null);
   const refreshSequence = useRef(0);
@@ -180,7 +180,9 @@ function Studio({ account }: { account: Account }) {
             ),
           });
         pending.current = JSON.parse(
-          sessionStorage.getItem(cacheKey + ".pending") || "[]",
+          sessionStorage.getItem(cacheKey + ".pending") ??
+            sessionStorage.getItem("cutroom.edit." + account.id + ".pending") ??
+            "[]",
         );
       } catch {
         warn(
@@ -219,7 +221,7 @@ function Studio({ account }: { account: Account }) {
     stop.current?.abort();
     if (hydrated.current) await saveDraft(edit).catch(() => {});
     await request("/auth/logout", {});
-    window.dispatchEvent(new Event("cutroom-logout"));
+    window.dispatchEvent(new Event("editori-logout"));
   }
   const total = lengthOf(edit),
     clip = edit.clips[selected],
@@ -456,7 +458,7 @@ function Studio({ account }: { account: Account }) {
           <svg width="30" height="28" viewBox="0 0 30 28" fill="currentColor">
             <path d="M0 5h10l5 9-5 9H0l5-9zM17 5h12l-5 9 5 9H17l-5-9z" />
           </svg>
-          Cutroom
+          Editori
         </div>
         <div className="project">
           <span>/</span> Untitled project

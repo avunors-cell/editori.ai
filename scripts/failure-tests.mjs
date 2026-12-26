@@ -79,7 +79,7 @@ export async function testFailures({
   const batch = await Promise.all(Array.from({ length: 4 }, () => submit()));
   const full = await fetch(api + "/exports", {
     method: "POST",
-    headers: { "X-Cutroom": "1", "Content-Type": "application/json" },
+    headers: { "X-Editori": "1", "Content-Type": "application/json" },
     body: JSON.stringify({ id: randomUUID(), edit }),
   });
   assert.equal(full.status, 429);

@@ -23,9 +23,9 @@ import { scale } from "./supervisor";
 import { serialize } from "./catalogue";
 
 export function startBroker() {
-  const external = process.env.CUTROOM_REMOTE_ONLY === "1";
-  const port = Number(process.env.CUTROOM_BROKER_PORT ?? 0);
-  const token = process.env.CUTROOM_WORKER_TOKEN;
+  const external = process.env.EDITORI_REMOTE_ONLY === "1";
+  const port = Number(process.env.EDITORI_BROKER_PORT ?? 0);
+  const token = process.env.EDITORI_WORKER_TOKEN;
   if ((port || external) && (!token || token.length < 32 || !port))
     throw Error(
       "Set a fixed broker port and a private worker token of at least 32 characters",
@@ -111,7 +111,9 @@ export function startBroker() {
       !(await jobs.get(id))?.draft.clips.some((k) => k.asset === asset)
     )
       return c.body(null, 409);
-    const url = await files.signedRead(asset, "source", false);
+    const source = await uploads.get(asset);
+    if (!source) return c.body(null, 404);
+    const url = await files.signedRead(source, "source", false);
     if (url) return c.json({ url });
     c.header("Content-Type", "application/octet-stream");
     return c.body(
@@ -165,7 +167,7 @@ export function startBroker() {
       });
       if (!candidate) return c.body(null, 409);
       await files.publish(
-        id,
+        job,
         leaf,
         temporary,
         job.draft.format === "mp4" ? "video/mp4" : "image/png",
@@ -189,7 +191,7 @@ export function startBroker() {
         return true;
       });
       if (committed) return c.body(null, 204);
-      await files.removePublished(id, leaf);
+      await files.removePublished(job, leaf);
       return c.body(null, 409);
     } catch (e) {
       await serialize(() => failAttempt(id, l.token));

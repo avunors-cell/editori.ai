@@ -1,6 +1,6 @@
 # 1,000 simulated export clients
 
-On 26 December 2026, Cutroom accepted **1,000 requests**, completed **1,000 real MP4 renders** and verified **1,000 downloaded files**. The queue drained in **265.674 seconds**. The bottleneck was queue wait. Only four jobs could render concurrently.
+On 26 December 2026, Editori accepted **1,000 requests**, completed **1,000 real MP4 renders** and verified **1,000 downloaded files**. The queue drained in **265.674 seconds**. The bottleneck was queue wait. Only four jobs could render concurrently.
 
 ## Results
 

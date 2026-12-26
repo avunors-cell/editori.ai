@@ -28,7 +28,7 @@ export function AccountGate({
       bindWorkspace();
       setUser(null);
     }
-    window.addEventListener("cutroom-logout", logout);
+    window.addEventListener("editori-logout", logout);
     request<{ provider: "local" | "supabase" }>("/auth/config")
       .then((config) => {
         if (live) setProvider(config.provider);
@@ -54,7 +54,7 @@ export function AccountGate({
       });
     return () => {
       live = false;
-      window.removeEventListener("cutroom-logout", logout);
+      window.removeEventListener("editori-logout", logout);
     };
   }, []);
   useEffect(() => {
@@ -91,7 +91,7 @@ export function AccountGate({
   }
   if (user) return children(user);
   if (user === undefined)
-    return <main className="accountLoading">Opening Cutroom…</main>;
+    return <main className="accountLoading">Opening Editori…</main>;
   const emailMode = provider === "supabase";
   return (
     <main className="entrance">
@@ -100,7 +100,7 @@ export function AccountGate({
           <svg width="30" height="28" viewBox="0 0 30 28" fill="currentColor">
             <path d="M0 5h10l5 9-5 9H0l5-9zM17 5h12l-5 9 5 9H17l-5-9z" />
           </svg>
-          Cutroom
+          Editori
         </div>
         <form onSubmit={submit}>
           <h1>{signup ? "Create your workspace" : "Welcome back"}</h1>
@@ -143,7 +143,7 @@ export function AccountGate({
             <ArrowUpRight />
           </button>
           <div className="switch">
-            {signup ? "Already registered?" : "New to Cutroom?"}
+            {signup ? "Already registered?" : "New to Editori?"}
             <button
               type="button"
               disabled={busy}
@@ -160,7 +160,7 @@ export function AccountGate({
         <small>Private workspace</small>
       </section>
       <figure>
-        <canvas ref={preview} aria-label="Afterglow, Cutroom sample artwork" />
+        <canvas ref={preview} aria-label="Afterglow, Editori sample artwork" />
         <figcaption>
           AFTERGLOW <span>1920 × 1080</span>
         </figcaption>

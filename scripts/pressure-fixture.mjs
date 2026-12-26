@@ -4,15 +4,15 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { existsSync, writeFileSync } from "node:fs";
 
-const marker = process.env.CUTROOM_TEST_MARKER;
+const marker = process.env.EDITORI_TEST_MARKER;
 // Hold just the test supervisor below its admission threshold. The harness
 // releases it after observing an unclaimed queued export.
-if (marker && !process.env.CUTROOM_WORKER_ID) {
+if (marker && !process.env.EDITORI_WORKER_ID) {
   const available = process.availableMemory.bind(process);
   process.availableMemory = () =>
     existsSync(marker + ".released") ? available() : 0;
 }
-if (marker && process.env.CUTROOM_WORKER_ID) {
+if (marker && process.env.EDITORI_WORKER_ID) {
   const spawn = childProcess.spawn;
   childProcess.spawn = (command, args, opts) => {
     if (args?.includes("-filter_complex")) {

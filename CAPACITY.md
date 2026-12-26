@@ -10,7 +10,7 @@ Measured 26 December 2026 on an AMD Ryzen 7 170 with 16 logical CPUs, 15.3 GiB R
 
 The editor has one shared library and no user isolation. A client in this test means one simultaneous HTTP export request with its own job ID. Keep it single-user until access controls, separate project ownership and storage authorization are implemented.
 
-The editor defaults to two active media tasks. Four exports can be active or waiting in total. With an idle queue and six simultaneous requests, two began immediately, two waited, and two received HTTP 429. Preview preparation shares the same worker slots. Set `CUTROOM_CONCURRENCY=4` to allow all four accepted exports to start together when resources permit.
+The editor defaults to two active media tasks. Four exports can be active or waiting in total. With an idle queue and six simultaneous requests, two began immediately, two waited, and two received HTTP 429. Preview preparation shares the same worker slots. Set `EDITORI_CONCURRENCY=4` to allow all four accepted exports to start together when resources permit.
 
 At the measured full-minute batch rate, four slots produced 2.97 one-minute exports per minute, equivalent to about 178 per hour if sustained. For comparison, 1,000 users exporting one minute each over eight hours would average 125 exports per hour. A one-hour spike of the same demand would require 1,000 per hour. The test does not establish sustained capacity for either case. It reused a prepared source, omitted independent uploads and real network latency, and measured a single batch at each load. Measure sustained traffic and queue wait times on the actual host before promising a user count.
 

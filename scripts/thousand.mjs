@@ -1,3 +1,4 @@
+import "../server/environment.ts";
 import { testSession } from "./test-session.mjs";
 import { createServer } from "node:net";
 import { once } from "node:events";
@@ -12,7 +13,7 @@ import assert from "node:assert/strict";
 const faults = process.argv.includes("--faults");
 const smoke = process.argv.includes("--smoke");
 const count = faults ? 4 : smoke ? 12 : 1000;
-const root = mkdtempSync(join(tmpdir(), "cutroom-load-"));
+const root = mkdtempSync(join(tmpdir(), "editori-load-"));
 const ports = await Promise.all(
   [0, 1].map(async () => {
     const s = createServer();
@@ -27,25 +28,25 @@ const secret = randomBytes(32).toString("hex");
 const brokerURL = "http://127.0.0.1:" + broker;
 const env = {
   ...process.env,
-  CUTROOM_PORT: String(port),
-  CUTROOM_DATA: root,
-  CUTROOM_BROKER_PORT: String(broker),
-  CUTROOM_BROKER_URL: brokerURL,
-  CUTROOM_WORKER_TOKEN: secret,
-  CUTROOM_REMOTE_ONLY: "1",
-  CUTROOM_CONCURRENCY: "4",
-  CUTROOM_NODE_LIMIT: "2",
-  CUTROOM_QUEUE_LIMIT: String(count),
-  CUTROOM_ACTIVE_LIMIT: String(count),
-  CUTROOM_VIDEO_LIMIT: "1200",
-  CUTROOM_POOL_LOG: "1",
-  CUTROOM_IDLE_MS: "2500",
-  CUTROOM_LEASE_MS: "30000",
+  EDITORI_PORT: String(port),
+  EDITORI_DATA: root,
+  EDITORI_BROKER_PORT: String(broker),
+  EDITORI_BROKER_URL: brokerURL,
+  EDITORI_WORKER_TOKEN: secret,
+  EDITORI_REMOTE_ONLY: "1",
+  EDITORI_CONCURRENCY: "4",
+  EDITORI_NODE_LIMIT: "2",
+  EDITORI_QUEUE_LIMIT: String(count),
+  EDITORI_ACTIVE_LIMIT: String(count),
+  EDITORI_VIDEO_LIMIT: "1200",
+  EDITORI_POOL_LOG: "1",
+  EDITORI_IDLE_MS: "2500",
+  EDITORI_LEASE_MS: "30000",
 };
-if (faults) env.CUTROOM_LEASE_MS = "2200";
+if (faults) env.EDITORI_LEASE_MS = "2200";
 for (const key of Object.keys(env))
-  if (key.startsWith("R2_") || key === "CUTROOM_R2_SIMULATOR") delete env[key];
-process.env.CUTROOM_PORT = String(port);
+  if (key.startsWith("R2_") || key === "EDITORI_R2_SIMULATOR") delete env[key];
+process.env.EDITORI_PORT = String(port);
 const { api, request, upload } = await import("../app/client.ts");
 const children = [],
   events = [];
@@ -133,10 +134,10 @@ try {
   if (faults) {
     const { testFailures } = await import("./failure-tests.mjs");
     await testFailures({ source, request, api, brokerURL, secret });
-    env.CUTROOM_TEST_MARKER = join(root, "inject-once");
+    env.EDITORI_TEST_MARKER = join(root, "inject-once");
     env.NODE_OPTIONS =
       "--import=" + new URL("./pressure-fixture.mjs", import.meta.url).href;
-    env.CUTROOM_NODE_LIMIT = "1";
+    env.EDITORI_NODE_LIMIT = "1";
     await pool();
     const id = randomUUID();
     await request("/exports", {
@@ -159,7 +160,7 @@ try {
     assert.equal(pending.state, "queued");
     assert.equal(pending.attempts ?? 0, 0);
     assert(!events.some((e) => e.event === "spawn"));
-    writeFileSync(env.CUTROOM_TEST_MARKER + ".released", "resume");
+    writeFileSync(env.EDITORI_TEST_MARKER + ".released", "resume");
     console.log("passed low memory admission without a worker or lease");
     while (true) {
       const j = await request("/exports/" + id);

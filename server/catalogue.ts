@@ -5,9 +5,9 @@ import pg from "pg";
 import { mode, root } from "./storage";
 
 const {
-  CUTROOM_DATABASE_URL: databaseUrl,
-  CUTROOM_SUPABASE_URL: authUrl,
-  CUTROOM_SUPABASE_KEY: authKey,
+  EDITORI_DATABASE_URL: databaseUrl,
+  EDITORI_SUPABASE_URL: authUrl,
+  EDITORI_SUPABASE_KEY: authKey,
 } = process.env;
 if (
   [databaseUrl, authUrl, authKey].some(Boolean) &&
@@ -30,8 +30,8 @@ const pgClient = databaseUrl
       connectionString: databaseUrl,
       ssl: {
         rejectUnauthorized: true,
-        ca: process.env.CUTROOM_DATABASE_CA_FILE
-          ? readFileSync(process.env.CUTROOM_DATABASE_CA_FILE)
+        ca: process.env.EDITORI_DATABASE_CA_FILE
+          ? readFileSync(process.env.EDITORI_DATABASE_CA_FILE)
           : undefined,
       },
       connectionTimeoutMillis: 10000,

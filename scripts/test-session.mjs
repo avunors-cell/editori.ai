@@ -14,7 +14,7 @@ export function testSession(api) {
     if (cookie) return;
     const res = await direct(api + "/auth/register", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-cutroom": "1" },
+      headers: { "content-type": "application/json", "x-editori": "1" },
       body: JSON.stringify({
         name: "suite-" + randomUUID().slice(0, 10),
         password: randomUUID(),
