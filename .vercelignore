@@ -1,0 +1,13 @@
+.env*
+.cutroom/
+.git/
+.mcp.json
+.next/
+.vercel/
+.wrangler/
+.dev.vars
+.taste-skill/
+node_modules/
+supabase/.temp/
+*.log
+*.tsbuildinfo

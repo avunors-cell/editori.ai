@@ -6,9 +6,19 @@ export const metadata = {
   description: "Trim, arrange and export short videos and stills.",
 };
 export default function Layout({ children }: { children: React.ReactNode }) {
+  const awaitingMedia =
+    process.env.VERCEL === "1" && !process.env.NEXT_PUBLIC_CUTROOM_API_ORIGIN;
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        {awaitingMedia ? (
+          <main className="accountLoading">
+            Cutroom staging · Media service setup is in progress.
+          </main>
+        ) : (
+          children
+        )}
+      </body>
     </html>
   );
 }
