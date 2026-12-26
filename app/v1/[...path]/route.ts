@@ -62,7 +62,12 @@ async function forward(
       cache: "no-store",
       signal: AbortSignal.any([
         request.signal,
-        AbortSignal.timeout(path.join("/") === "ai/edit" ? 90_000 : 25_000),
+        AbortSignal.timeout(
+          ["ai/edit", "ai/photo"].includes(path.join("/")) ||
+            (path[0] === "projects" && path[2] === "start")
+            ? 90_000
+            : 25_000,
+        ),
       ]),
     });
     for (const name of [

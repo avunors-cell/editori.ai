@@ -12,11 +12,11 @@ If port 3000 is busy, set `PORT` in the shell before launching both services so 
 
 ## Accounts and usage
 
-Choose **Create account** at first launch. A username and password identify one private workspace on this installation. Use the account button in the editor header to view quota use or sign out. Limits are adjustable in `.env.media`. A new account starts with an empty library. See [account setup and migration](ACCOUNTS.md) for access to older media, pilot limits and the [full-minute benchmark](WORKSPACE-BENCHMARK.md).
+Choose **Create account** at first launch. A username and password identify one private workspace on this installation. After sign-in, the dashboard offers **Edit video** and **Edit photo**. Name the project, upload media and describe the first edit. Each named project keeps its own media, edit state and AI chat. An older single timeline is migrated once into a video project. Use the account button to view quota use or sign out. Limits are adjustable in `.env.media`. See [account setup and migration](ACCOUNTS.md) for access to older media, pilot limits and the [full-minute benchmark](WORKSPACE-BENCHMARK.md).
 
 ## Edit with Gemini
 
-Add a clip, choose **Edit with Gemini** above the player and describe a cut. For example, try “Keep the first three seconds, mute the audio and fill a vertical 720p frame.” Use **Preview edit** to review the proposed timeline. **Apply edit** saves it through the usual draft flow. **Undo** restores the previous timeline until another change, a reload or removal of a required source. Export remains a separate step.
+The video workspace keeps the AI chat on the left. Describe a cut there, or start from the dashboard prompt. Add a clip, then describe a cut. For example, try “Keep the first three seconds, mute the audio and fill a vertical 720p frame.” Use **Preview edit** to review the proposed timeline. **Apply edit** saves it through the usual draft flow. **Undo** restores the previous timeline until another change, a reload or removal of a required source. Export remains a separate step.
 
 Gemini can trim, split, duplicate, remove and reorder clips, change framing, mute audio and set the aspect ratio and resolution. By default, Google receives the prompt, numbered clip settings, source durations, media types, audio availability, selection and playhead. The server excludes filenames, existing caption text and workspace identifiers.
 
@@ -26,7 +26,7 @@ Gemini can trim, split, duplicate, remove and reorder clips, change framing, mut
 
 Only share media you have permission to send to Google. Avoid sensitive material. Review [Google's data-use terms](https://aistudio.google.com/docs/terms) for your API tier. Analysis uses a temporary render of the current edit, excludes muted audio, and costs additional API quota. Temporary media is removed after preparation. The server limits each analysis to 512 MiB of downloaded proxies and a 10 MiB compressed preview. Effects and generated footage are unsupported.
 
-The server helper in `server/gemini.ts` calls Gemini 3.1 Flash-Lite directly through Google's Gemini API. Set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey) in the media server's ignored `.env.staging` file for staging or `.env.media` for local development. Keep the key out of frontend variables.
+The server helper in `server/gemini.ts` calls Gemini 3.1 Flash-Lite directly through Google's Gemini API. Photo retouching uses `gemini-3.1-flash-lite-image`, which returns an edited image. Set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey) in the media server's ignored `.env.staging` file for staging or `.env.media` for local development. Keep the key out of frontend variables. The image model is paid-tier only. Without a key, crop, reframe and resize still work, and retouching shows that Google image editing is unavailable.
 
 Restart the media service after configuration. Run `npm run check:gemini:staging` or `npm run check:gemini` for a live check. Each sends a fixed text prompt to Google and uses API quota. Run `npm run test:gemini` for offline tests. The authenticated `POST /v1/ai/edit` endpoint only proposes edits. Each coordinator allows one pending request per workspace, five per workspace per minute and 30 total per minute. These in-memory counters reset on restart.
 

@@ -161,3 +161,169 @@ export const initial: Draft = {
   format: "mp4",
   clips: [],
 };
+
+export const projectName = z.string().trim().min(1).max(80);
+export const projectMode = z.enum(["video", "photo"]);
+export type ProjectMode = z.infer<typeof projectMode>;
+export const startStatus = z.enum([
+  "queued",
+  "waiting_media",
+  "waiting_consent",
+  "running",
+  "ready",
+  "failed",
+  "applied",
+  "dismissed",
+]);
+export type StartStatus = z.infer<typeof startStatus>;
+export const chatMessage = z.strictObject({
+  id: z.string().uuid(),
+  role: z.enum(["user", "assistant"]),
+  text: z.string().trim().min(1).max(1200),
+  created: z.number().int().nonnegative(),
+  status: z.enum(["pending", "ready", "failed"]).optional(),
+  requestId: z.string().uuid().optional(),
+});
+export type ChatMessage = z.infer<typeof chatMessage>;
+export const cropBox = z.strictObject({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  width: z.number().min(0.05).max(1),
+  height: z.number().min(0.05).max(1),
+});
+export type CropBox = z.infer<typeof cropBox>;
+export const photoVersion = z.strictObject({
+  id: z.string().uuid(),
+  kind: z.enum(["original", "retouch"]),
+  created: z.number().int().nonnegative(),
+  prompt: z.string().trim().max(600).optional(),
+});
+export type PhotoVersion = z.infer<typeof photoVersion>;
+export const photoEdit = z.strictObject({
+  asset: z.string().uuid(),
+  original: z.string().uuid(),
+  applied: z.string().uuid().nullable(),
+  proposed: z.string().uuid().nullable(),
+  versions: z.array(photoVersion).min(1).max(24),
+  crop: cropBox,
+  fit: z.enum(["cover", "contain"]),
+  ratio: draft.shape.ratio,
+  size: draft.shape.size,
+});
+export type PhotoEdit = z.infer<typeof photoEdit>;
+export const initialPhoto = (asset: string): PhotoEdit => ({
+  asset,
+  original: asset,
+  applied: null,
+  proposed: null,
+  versions: [
+    { id: crypto.randomUUID(), kind: "original", created: Date.now() },
+  ],
+  crop: { x: 0, y: 0, width: 1, height: 1 },
+  fit: "cover",
+  ratio: "1:1",
+  size: 1080,
+});
+export const projectStart = z.strictObject({
+  prompt: z.string().trim().min(1).max(600),
+  status: startStatus,
+  requestId: z.string().uuid(),
+  error: z.string().max(400).optional(),
+  analyze: z.boolean().optional(),
+  captions: z.boolean().optional(),
+  claimedAt: z.number().int().nonnegative().optional(),
+});
+export type ProjectStart = z.infer<typeof projectStart>;
+export const videoProposal = z.strictObject({
+  kind: z.literal("video"),
+  projectId: z.string().uuid(),
+  revision: z.number().int().positive(),
+  requestId: z.string().uuid(),
+  edit: draft,
+  order: z.array(z.int().min(1).max(20)).max(20),
+  reason: z.string().max(300).optional(),
+});
+export const photoProposal = z.strictObject({
+  kind: z.literal("photo"),
+  projectId: z.string().uuid(),
+  revision: z.number().int().positive(),
+  requestId: z.string().uuid(),
+  revisionId: z.string().uuid().optional(),
+  crop: cropBox.optional(),
+  ratio: draft.shape.ratio.optional(),
+  size: draft.shape.size.optional(),
+  fit: z.enum(["cover", "contain"]).optional(),
+  reason: z.string().max(300).optional(),
+});
+export const projectProposal = z.discriminatedUnion("kind", [
+  videoProposal,
+  photoProposal,
+]);
+export type ProjectProposal = z.infer<typeof projectProposal>;
+export type ProjectSummary = {
+  id: string;
+  name: string;
+  mode: ProjectMode;
+  created: number;
+  updated: number;
+  revision: number;
+  thumbnail?: string;
+};
+export type Project = ProjectSummary & {
+  owner: string;
+  media: string[];
+  pendingUpload?: { id: string; name: string; fingerprint: string };
+  edit: Draft | PhotoEdit;
+  chat: ChatMessage[];
+  start?: ProjectStart;
+  proposal?: ProjectProposal;
+  undo?: { edit: Draft | PhotoEdit; revision: number };
+};
+export const emptyVideo: Draft = { ...initial, clips: [] };
+export function isPhotoEdit(edit: Draft | PhotoEdit): edit is PhotoEdit {
+  return "original" in edit && "crop" in edit;
+}
+export function needsGoogleMedia(
+  mode: ProjectMode,
+  prompt: string,
+  analyze = false,
+  captions = false,
+) {
+  if (mode === "photo") return true;
+  return (
+    analyze ||
+    captions ||
+    /\b(captions?|subtitles?|transcri(?:be|pt)|scene|speech|silence|interview|footage|what happens)\b/i.test(
+      prompt,
+    )
+  );
+}
+export function videoStartOptions(prompt: string) {
+  const captions =
+    /\b(captions?|subtitles?|transcri(?:be|pt))\b/i.test(prompt);
+  const analyze =
+    captions ||
+    /\b(scene|speech|silence|interview|footage|what happens|keep the)\b/i.test(
+      prompt,
+    );
+  return { analyze, captions };
+}
+export function photoNeedsRetouch(prompt: string) {
+  return /\b(remove|erase|delete|background|replace|retouch|object|person|people|someone|blemish|inpaint|fill in|clean up)\b/i.test(
+    prompt,
+  );
+}
+export function cropForRatio(
+  ratio: Draft["ratio"],
+  width: number,
+  height: number,
+): CropBox {
+  const target = ratio === "16:9" ? 16 / 9 : ratio === "9:16" ? 9 / 16 : 1;
+  const source = width / Math.max(height, 1);
+  if (source > target) {
+    const cropWidth = target / source;
+    return { x: (1 - cropWidth) / 2, y: 0, width: cropWidth, height: 1 };
+  }
+  const cropHeight = source / target;
+  return { x: 0, y: (1 - cropHeight) / 2, width: 1, height: cropHeight };
+}

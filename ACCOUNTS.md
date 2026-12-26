@@ -2,7 +2,7 @@
 
 Open the editor and choose **Create account**. On staging, use an email address, confirm it through Supabase Auth, then sign in. Local development uses case-insensitive usernames of 3–32 letters, digits, underscores or hyphens. The header account menu shows usage and signs out. The draft is saved to the media service after a short delay and again on sign-out. Concurrent edits to the same draft use the last saved version.
 
-Each account owns one personal workspace. The service checks ownership for uploads, resumable parts, media, thumbnails, previews, draft references, job creation, status, cancellation, download and deletion. Worker credentials are separate. The broker issues workers access only to the sources in the current job. Already issued signed object links remain usable until they expire.
+Each account owns one personal workspace and any number of named photo or video projects. The service checks ownership for uploads, resumable parts, media, thumbnails, previews, project media, draft references, job creation, status, cancellation, download and deletion. Media referenced by a saved project cannot be deleted until those projects no longer use it. Worker credentials are separate. The broker issues workers access only to the sources in the current job. Already issued signed object links remain usable until they expire.
 
 ## Existing library
 

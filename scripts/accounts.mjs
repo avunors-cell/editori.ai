@@ -246,6 +246,11 @@ async function protect(a, b, data) {
   await http(a, "/library", null, 401);
   await http(a, "/auth/login", { name: a.name, password: a.password });
   assert.deepEqual((await http(a, "/auth/session")).draft, edit);
+  const projects = (await http(a, "/projects")).projects;
+  assert.equal(projects.length, 1);
+  assert.equal(projects[0].mode, "video");
+  await http(a, "/assets/" + id, null, 409, "DELETE");
+  await http(a, "/projects/" + projects[0].id, null, 204, "DELETE");
   await http(a, "/assets/" + id, null, 204, "DELETE");
   assert.equal((await http(a, "/library")).usage.bytes, 0);
   console.log(

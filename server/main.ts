@@ -41,6 +41,28 @@ import {
 import { startBroker } from "./broker";
 import { serialize } from "./catalogue";
 import { editRequest, proposeEdit } from "./ai-edit";
+import {
+  createInput,
+  createProject,
+  deleteProject,
+  listProjects,
+  requireProject,
+  saveInput,
+  updateProject,
+  assetInUse,
+  recordConsent,
+} from "./projects";
+import {
+  applyPhoto,
+  imageEditStatus,
+  photoRequest,
+  proposePhoto,
+  readRevision,
+  renderPhoto,
+  undoPhoto,
+} from "./photo-edit";
+import { beginStart, refreshStart, retryStart } from "./start-edit";
+import { randomUUID } from "node:crypto";
 
 const port = Number(process.env.EDITORI_PORT ?? 4319);
 const api = new Hono<Env>().basePath("/v1");
@@ -105,7 +127,7 @@ api.use("*", async (c, next) => {
   if (
     c.req.method === "POST" &&
     ((c.req.header("x-editori") ?? c.req.header("x-cutroom")) !== "1" ||
-      Number(c.req.header("Content-Length") || 0) > 65536)
+      Number(c.req.header("Content-Length") || 0) > 262144)
   )
     fail(400, "Invalid command.");
   c.header("Cache-Control", "private, no-store");
@@ -181,6 +203,83 @@ api.post("/ai/edit", bodyLimit({ maxSize: 65536 }), async (c) => {
     ),
   );
 });
+api.post("/ai/photo", bodyLimit({ maxSize: 65536 }), async (c) => {
+  const request = photoRequest.parse(await c.req.json());
+  return c.json(
+    await proposePhoto(
+      owner(c),
+      request,
+      AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(85_000)]),
+    ),
+  );
+});
+api.post("/projects/:id/start", async (c) =>
+  c.json(
+    await beginStart(
+      owner(c),
+      c.req.param("id"),
+      AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(85_000)]),
+    ),
+  ),
+);
+api.post("/projects/:id/video", bodyLimit({ maxSize: 65536 }), async (c) => {
+  const body = z
+    .object({
+      prompt: z.string().trim().max(600),
+      selected: z.int().min(0).max(19),
+      frame: z.int().nonnegative(),
+      analyze: z.boolean().default(false),
+      captions: z.boolean().default(false),
+      requestId: z.string().uuid(),
+    })
+    .parse(await c.req.json());
+  const project = await requireProject(owner(c), c.req.param("id"));
+  if (project.mode !== "video") fail(422, "Open a video project to edit the timeline.");
+  const assets = await uploads.owned(owner(c));
+  const proposal = await proposeEdit(
+    owner(c),
+    {
+      prompt: body.prompt,
+      analyze: body.analyze,
+      captions: body.captions,
+      edit: project.edit as import("../shared/contracts").Draft,
+      selected: body.selected,
+      frame: body.frame,
+    },
+    assets,
+    AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(85_000)]),
+  );
+  const { appendChat, saveProject } = await import("./projects");
+  const next = await requireProject(owner(c), project.id);
+  if (next.revision !== project.revision)
+    fail(409, "This timeline changed. Request another preview.");
+  next.proposal = {
+    kind: "video",
+    projectId: next.id,
+    revision: next.revision,
+    requestId: body.requestId,
+    edit: proposal.edit,
+    order: proposal.order,
+    reason: proposal.reason,
+  };
+  appendChat(next, {
+    id: randomUUID(),
+    role: "user",
+    text: body.prompt || "Generate captions",
+    created: Date.now(),
+    status: "ready",
+    requestId: body.requestId,
+  });
+  appendChat(next, {
+    id: randomUUID(),
+    role: "assistant",
+    text: proposal.reason || "Review the proposed timeline before applying it.",
+    created: Date.now(),
+    status: "ready",
+    requestId: body.requestId,
+  });
+  return c.json(await saveProject(next));
+});
 api.use("*", (c, next) =>
   ["POST", "DELETE"].includes(c.req.method) ? serialize(next) : next(),
 );
@@ -188,6 +287,7 @@ api.get("/library", async (c) =>
   c.json({
     storage: files.mode,
     gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    imageEdit: imageEditStatus(),
     concurrency,
     maxExports,
     workspace: c.get("account"),
@@ -198,6 +298,127 @@ api.get("/library", async (c) =>
     jobs: await jobs.owned(owner(c)),
   }),
 );
+api.get("/projects", async (c) => c.json({ projects: await listProjects(owner(c)) }));
+api.post("/projects", async (c) => {
+  const input = createInput.parse(await c.req.json());
+  return c.json(await createProject(owner(c), input), 201);
+});
+api.get("/projects/:id", async (c) =>
+  c.json(await refreshStart(await requireProject(owner(c), c.req.param("id")))),
+);
+api.post("/projects/:id", async (c) => {
+  const input = saveInput.parse(await c.req.json());
+  return c.json(await updateProject(owner(c), c.req.param("id"), input));
+});
+api.delete("/projects/:id", async (c) => {
+  await deleteProject(owner(c), c.req.param("id"));
+  return c.body(null, 204);
+});
+api.post("/projects/:id/retry", async (c) =>
+  c.json(await retryStart(owner(c), c.req.param("id"))),
+);
+api.post("/projects/:id/consent", async (c) => {
+  await recordConsent(owner(c));
+  return c.json(await refreshStart(await requireProject(owner(c), c.req.param("id"))));
+});
+api.post("/projects/:id/apply", async (c) => {
+  const { requestId } = z
+    .object({ requestId: z.string().uuid() })
+    .parse(await c.req.json());
+  const project = await requireProject(owner(c), c.req.param("id"));
+  if (project.mode === "photo")
+    return c.json(await applyPhoto(owner(c), project.id, requestId));
+  if (!project.proposal || project.proposal.kind !== "video")
+    fail(409, "No video proposal to apply.");
+  if (project.proposal.requestId !== requestId)
+    fail(409, "That proposal belongs to another request.");
+  if (project.proposal.revision !== project.revision)
+    fail(409, "This timeline changed. Request another preview.");
+  project.undo = { edit: project.edit, revision: project.revision };
+  project.edit = project.proposal.edit;
+  project.proposal = undefined;
+  if (project.start?.requestId === requestId)
+    project.start = { ...project.start, status: "applied" };
+  project.revision += 1;
+  const { saveProject } = await import("./projects");
+  return c.json(await saveProject(project));
+});
+api.post("/projects/:id/undo", async (c) => {
+  const project = await requireProject(owner(c), c.req.param("id"));
+  if (project.mode === "photo")
+    return c.json(await undoPhoto(owner(c), project.id));
+  if (!project.undo) fail(409, "Nothing to undo.");
+  project.edit = project.undo.edit;
+  project.undo = undefined;
+  project.proposal = undefined;
+  project.revision += 1;
+  const { saveProject } = await import("./projects");
+  return c.json(await saveProject(project));
+});
+api.get("/projects/:id/revisions/:rid", async (c) => {
+  const project = await requireProject(owner(c), c.req.param("id"));
+  const revisionId = c.req.param("rid");
+  await readRevision(project, revisionId);
+  const photo = project.edit as import("../shared/contracts").PhotoEdit;
+  if (photo.versions[0]?.id === revisionId) {
+    const source = await asset(c, photo.original);
+    return serveFile(c, source, "preview.png");
+  }
+  return serveFile(c, { id: project.id }, "revision-" + revisionId + ".png");
+});
+api.post("/projects/:id/export", async (c) => {
+  const project = await requireProject(owner(c), c.req.param("id"));
+  if (project.mode !== "photo") fail(422, "Use the video exporter for timelines.");
+  const id = randomUUID();
+  await checkExport(
+    owner(c),
+    id,
+    "png",
+    (await jobs.owned(owner(c))).filter(working).length,
+  );
+  await files.folder(id);
+  const destination = files.path(id, "partial.png");
+  const rendered = await renderPhoto(
+    project,
+    destination,
+    AbortSignal.timeout(60_000),
+  );
+  const photo = project.edit as import("../shared/contracts").PhotoEdit;
+  const item: Job = {
+    objectPrefix: files.objectPrefix,
+    owner: owner(c),
+    id,
+    created: Date.now(),
+    draft: {
+      ratio: photo.ratio,
+      size: photo.size,
+      format: "png",
+      clips: [
+        {
+          asset: photo.original,
+          start: 0,
+          frames: 1,
+          fit: photo.fit,
+          mute: true,
+        },
+      ],
+    },
+    state: "ready",
+    progress: 100,
+    bytes: rendered.bytes,
+    sha256: rendered.sha256,
+    finished: Date.now(),
+  };
+  await jobs.save(item);
+  await files.publish(
+    item,
+    "result.png",
+    destination,
+    "image/png",
+    AbortSignal.timeout(20_000),
+  );
+  return c.json(item, 201);
+});
 api.post("/uploads", async (c) => {
   const a = intent.parse(await c.req.json());
   // SQLite distinguishes case even when the underlying filesystem does not.
@@ -303,6 +524,8 @@ api.delete("/assets/:id", (c) =>
       )
     )
       fail(409, "Media is still in use.");
+    if (await assetInUse(owner(c), a.id))
+      fail(409, "This media is used by a saved project.");
     await files.discard(a);
     await uploads.delete(a.id);
     return c.body(null, 204);

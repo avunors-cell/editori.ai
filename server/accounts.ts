@@ -345,6 +345,8 @@ export function installAccounts(
   });
   api.get("/auth/session", async (c) => {
     const account = c.get("account");
+    const { migrateDraft, consentFor } = await import("./projects");
+    await migrateDraft(account.id);
     const saved = await db.get(
       "SELECT draft FROM accounts WHERE id=?",
       account.id,
@@ -352,7 +354,13 @@ export function installAccounts(
     return c.json({
       ...account,
       draft: saved?.draft ? JSON.parse(String(saved.draft)) : null,
+      googleConsent: Boolean(await consentFor(account.id)),
     });
+  });
+  api.post("/auth/consent", async (c) => {
+    const { recordConsent } = await import("./projects");
+    await recordConsent(c.get("account").id);
+    return c.json({ googleConsent: true });
   });
   api.post("/auth/logout", async (c) => {
     await db.run("DELETE FROM sessions WHERE token=?", sessionHash(c));
@@ -384,6 +392,22 @@ export function installAccounts(
       JSON.stringify(value),
       owner,
     );
+    const { listProjects, getProject, saveProject } = await import("./projects");
+    const summaries = await listProjects(owner);
+    const latest = summaries.find((project) => project.mode === "video");
+    if (latest) {
+      const project = await getProject(owner, latest.id);
+      if (project) {
+        project.edit = value;
+        project.media = [
+          ...new Set([
+            ...project.media,
+            ...value.clips.map((clip) => clip.asset),
+          ]),
+        ];
+        await saveProject(project);
+      }
+    }
     return c.body(null, 204);
   });
 }

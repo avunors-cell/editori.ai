@@ -22,6 +22,7 @@ export type Account = {
   id: string;
   name: string;
   draft?: import("../shared/contracts").Draft | null;
+  googleConsent?: boolean;
 };
 export type Usage = {
   bytes: number;
@@ -43,6 +44,7 @@ export function bindWorkspace(id?: string) {
 }
 export type Library = {
   gemini?: boolean;
+  imageEdit?: { available: boolean; model: string; reason?: string };
   workspace?: Account;
   usage?: Usage;
   assets: Asset[];
