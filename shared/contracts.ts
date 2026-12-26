@@ -36,6 +36,19 @@ export type Asset = z.infer<typeof intent> & {
   progress: number;
   error?: string;
 };
+// Half-open frame ranges in the source, so reordering clips never moves speech
+// relative to its audio. Global output times are derived only for rendering.
+export const caption = z.strictObject({
+  start: z.int().min(0).max(8999),
+  end: z.int().min(1).max(9000),
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .max(72)
+    .regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u),
+});
+export type Caption = z.infer<typeof caption>;
 export const draft = z
   .object({
     ratio: z.enum(["16:9", "9:16", "1:1"]),
@@ -50,8 +63,20 @@ export const draft = z
             frames: z.number().int().min(1).max(MAX_FRAMES),
             fit: z.enum(["cover", "contain"]),
             mute: z.boolean(),
+            captions: z.array(caption).max(100).optional(),
           })
-          .strict(),
+          .strict()
+          .refine(
+            (c) =>
+              !c.captions ||
+              c.captions.every(
+                (cue, i, list) =>
+                  cue.start >= (i ? list[i - 1].end : c.start) &&
+                  cue.start < cue.end &&
+                  cue.end <= c.start + c.frames,
+              ),
+            "Caption times must be ordered and inside the clip.",
+          ),
       )
       .min(1)
       .max(20),
@@ -59,6 +84,38 @@ export const draft = z
   .strict();
 export type Draft = z.infer<typeof draft>;
 export type Clip = Draft["clips"][number];
+export function trimCaptions(clip: Clip): Clip {
+  if (!clip.captions) return clip;
+  const captions = clip.captions
+    .map((c) => ({
+      ...c,
+      start: Math.max(clip.start, c.start),
+      end: Math.min(clip.start + clip.frames, c.end),
+    }))
+    .filter((c) => c.start < c.end);
+  return { ...clip, captions: captions.length ? captions : undefined };
+}
+export function timelineCaptions(edit: Draft) {
+  let offset = 0;
+  return edit.clips.flatMap((clip, index) => {
+    const base = offset - clip.start;
+    offset += clip.frames;
+    return (clip.captions ?? []).map((cue, i) => ({
+      ...cue,
+      start: base + cue.start,
+      end: base + cue.end,
+      index,
+      i,
+    }));
+  });
+}
+export function captionStyle(edit: Draft) {
+  const { width, height } = dimensions(edit);
+  return {
+    fontSize: Math.round(Math.min(width * 0.056, height * 0.063)),
+    margin: Math.round(height * 0.09),
+  };
+}
 export type Job = {
   owner: string;
   id: string;

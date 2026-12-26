@@ -18,7 +18,13 @@ Choose **Create account** at first launch. A username and password identify one 
 
 Add a clip, choose **Edit with Gemini** above the player and describe a cut. For example, try “Keep the first three seconds, mute the audio and fill a vertical 720p frame.” Use **Preview edit** to review the proposed timeline. **Apply edit** saves it through the usual draft flow. **Undo** restores the previous timeline until another change, a reload or removal of a required source. Export remains a separate step.
 
-Gemini can trim, split, duplicate, remove and reorder clips, change framing, mute audio and set the aspect ratio and resolution. The server sends Google the prompt, numbered clip settings, source durations, media types, audio availability, selection and playhead. It excludes filenames, file contents and workspace identifiers. Avoid sensitive information in prompts. Content-based cuts, captions, effects and generated footage are unsupported.
+Gemini can trim, split, duplicate, remove and reorder clips, change framing, mute audio and set the aspect ratio and resolution. By default, Google receives the prompt, numbered clip settings, source durations, media types, audio availability, selection and playhead. The server excludes filenames, existing caption text and workspace identifiers.
+
+- **Analyze video & audio** sends a low-resolution copy of the current timeline with unmuted audio to Google. Try “Keep the scene where the train leaves” or “Cut the silence before the first speaker.” Check the suggested cuts, especially for fast action or overlapping speech.
+- **Auto captions** sends unmuted audio for transcription. Leave the prompt empty to preserve the timeline. Select both options to analyze the footage and caption the proposed cut in one request. Generating captions replaces previous captions on application.
+- Select a caption time to seek, edit its text or use the remove button. After applying, select a clip to correct its captions in the inspector. Captions follow the source through splits, trims and reordering, and are burned into MP4 and PNG exports. Workers need FFmpeg with the libass filter and fonts for the languages in use.
+
+Only share media you have permission to send to Google. Avoid sensitive material. Review [Google's data-use terms](https://aistudio.google.com/docs/terms) for your API tier. Analysis uses a temporary render of the current edit, excludes muted audio, and costs additional API quota. Temporary media is removed after preparation. The server limits each analysis to 512 MiB of downloaded proxies and a 10 MiB compressed preview. Effects and generated footage are unsupported.
 
 The server helper in `server/gemini.ts` calls Gemini 3.1 Flash-Lite directly through Google's Gemini API. Set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey) in the media server's ignored `.env.staging` file for staging or `.env.media` for local development. Keep the key out of frontend variables.
 

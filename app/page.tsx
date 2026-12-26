@@ -29,7 +29,7 @@ import {
   Copy,
   Undo2,
 } from "lucide-react";
-import { PromptEditor } from "./prompt-editor";
+import { CaptionList, PromptEditor } from "./prompt-editor";
 import { AccountGate, AccountMenu } from "./account";
 import {
   api,
@@ -43,6 +43,7 @@ import {
   dimensions,
   initial,
   lengthOf,
+  trimCaptions,
   MAX_FRAMES,
   FPS,
   type Asset,
@@ -271,7 +272,7 @@ function Studio({ account }: { account: Account }) {
     setEdit({
       ...edit,
       clips: edit.clips.map((c, i) =>
-        i === selected ? { ...c, ...patch } : c,
+        i === selected ? trimCaptions({ ...c, ...patch }) : c,
       ),
     });
   }
@@ -310,7 +311,7 @@ function Studio({ account }: { account: Account }) {
       i++;
     }
     const next = Math.max(0, Math.min(i, clips.length - 1));
-    setEdit({ ...edit, clips });
+    setEdit({ ...edit, clips: clips.map(trimCaptions) });
     pick(next);
     const position = clips.slice(0, next).reduce((s, c) => s + c.frames, 0);
     if (action === "copy") pendingSeek.current = position;
@@ -387,7 +388,13 @@ function Studio({ account }: { account: Account }) {
             assets.find((a) => a.id === c.asset)?.meta?.kind === "image";
           manifest = {
             ...edit,
-            clips: [{ ...c, start: still ? 0 : c.start + position, frames: 1 }],
+            clips: [
+              trimCaptions({
+                ...c,
+                start: still ? 0 : c.start + position,
+                frames: 1,
+              }),
+            ],
           };
           break;
         }
@@ -874,6 +881,12 @@ function Studio({ account }: { account: Account }) {
               <small>
                 {source.width} × {source.height} · {source.kind}
               </small>
+              <CaptionList
+                edit={edit}
+                selected={selected}
+                seek={seek}
+                change={setEdit}
+              />
               <h4>Framing</h4>
               <div className="choice">
                 <button

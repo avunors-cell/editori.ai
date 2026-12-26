@@ -164,11 +164,18 @@ async function exclusive<T>(id: string, run: () => Promise<T>) {
   }
 }
 // This read-only proposal must not block unrelated saves and exports during inference.
-api.post("/ai/edit", bodyLimit({ maxSize: 16384 }), async (c) => {
+api.post("/ai/edit", bodyLimit({ maxSize: 65536 }), async (c) => {
   const request = editRequest.parse(await c.req.json());
   const id = owner(c);
   const assets = await uploads.owned(id);
-  return c.json(await proposeEdit(id, request, assets, c.req.raw.signal));
+  return c.json(
+    await proposeEdit(
+      id,
+      request,
+      assets,
+      AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(85_000)]),
+    ),
+  );
 });
 api.use("*", (c, next) =>
   ["POST", "DELETE"].includes(c.req.method) ? serialize(next) : next(),

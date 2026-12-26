@@ -236,6 +236,33 @@ async function clearParts(a: Upload) {
   await remove(path(a.id, "assembly.tmp"));
   await clearScratch(a.id);
 }
+// Analysis uses the published editor proxies, never signed URLs or original files.
+export async function analysisSource(
+  a: Asset,
+  destination: string,
+  signal: AbortSignal,
+  remaining: number,
+) {
+  const leaf = a.meta!.kind === "image" ? "preview.png" : "preview.mp4";
+  if (!r2) return { file: path(a.id, leaf), bytes: 0 };
+  const res = await r2.send(new GetObjectCommand(loc(a.id, leaf)), {
+    abortSignal: signal,
+  });
+  const bytes = res.ContentLength;
+  if (!res.Body || !bytes || bytes > remaining) {
+    await res.Body?.transformToWebStream().cancel();
+    throw new HTTPException(422, {
+      message: "Could not load the timeline previews. Try fewer source files.",
+    });
+  }
+  await pipeline(
+    res.Body.transformToWebStream() as any,
+    createWriteStream(destination, { flags: "wx" }),
+    { signal },
+  );
+  if ((await exists(destination)) !== bytes) throw Error("Incomplete preview");
+  return { file: destination, bytes };
+}
 export async function fetchSource(a: Upload, signal: AbortSignal) {
   const file = path(a.id, "source");
   if (r2 && (await exists(file)) !== a.bytes) {

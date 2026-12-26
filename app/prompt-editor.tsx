@@ -1,20 +1,95 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Player } from "@remotion/player";
-import { Check, LoaderCircle, Sparkles, X } from "lucide-react";
+import { Player, type PlayerRef } from "@remotion/player";
+import { Captions, Check, LoaderCircle, Sparkles, X } from "lucide-react";
 import {
   dimensions,
   FPS,
   lengthOf,
+  timelineCaptions,
   type Asset,
   type Draft,
 } from "../shared/contracts";
 import { request, readable } from "./client";
 import { SequencePreview } from "./preview";
 
-type Proposal = { edit: Draft; order: number[] };
+type Proposal = { edit: Draft; order: number[]; reason?: string };
 const seconds = (frames: number) => Number((frames / FPS).toFixed(2)) + "s";
+
+export function CaptionList({
+  edit,
+  change,
+  seek,
+  selected,
+}: {
+  edit: Draft;
+  change: (value: Draft) => void;
+  seek: (frame: number) => void;
+  selected?: number;
+}) {
+  const [empty, setEmpty] = useState<string>();
+  const cues = timelineCaptions(edit).filter(
+    (c) => selected === undefined || c.index === selected,
+  );
+  if (!cues.length) return null;
+  function update(index: number, i: number, text?: string) {
+    const clips = edit.clips.slice();
+    const captions = clips[index].captions!.slice();
+    if (text === undefined) captions.splice(i, 1);
+    else captions[i] = { ...captions[i], text };
+    clips[index] = {
+      ...clips[index],
+      captions: captions.length ? captions : undefined,
+    };
+    change({ ...edit, clips });
+  }
+  return (
+    <div className="captionList">
+      <h4>
+        <Captions /> Captions ({cues.length})
+      </h4>
+      <div>
+        {cues.map(({ start, end, text, index, i }) => (
+          <div className="captionLine" key={index + "-" + start}>
+            <button
+              type="button"
+              title={"Playhead to " + seconds(start) + " – " + seconds(end)}
+              onClick={() => seek(start)}
+            >
+              {seconds(start)}
+            </button>
+            <input
+              aria-label={"Caption at " + seconds(start)}
+              maxLength={72}
+              value={empty === index + "-" + start ? "" : text}
+              dir="auto"
+              onChange={(event) => {
+                const value = event.target.value.replace(
+                  /[\p{Cc}\p{Zl}\p{Zp}]/gu,
+                  " ",
+                );
+                setEmpty(value.trim() ? undefined : index + "-" + start);
+                if (value.trim()) update(index, i, value);
+              }}
+              onBlur={() => {
+                setEmpty(undefined);
+                if (text.trim() !== text) update(index, i, text.trim());
+              }}
+            />
+            <button
+              type="button"
+              aria-label={"Remove caption at " + seconds(start)}
+              onClick={() => update(index, i)}
+            >
+              <X />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export function PromptEditor({
   edit,
@@ -35,6 +110,12 @@ export function PromptEditor({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const review = useRef<PlayerRef>(null);
+  const [analyze, setAnalyze] = useState(false);
+  const [captions, setCaptions] = useState(false);
+  const audible = edit.clips.some(
+    (c) => !c.mute && assets.find((a) => a.id === c.asset)?.meta?.audio,
+  );
   const controller = useRef<AbortController | null>(null);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,19 +130,29 @@ export function PromptEditor({
         (c) => !assets.some((a) => a.id === c.asset && a.state === "ready"),
       ));
   const clip = edit.clips[selected];
-  const examples = [
-    edit.ratio === "9:16"
-      ? "Make it square and fill the frame"
-      : "Make it vertical and fill the frame",
-    edit.clips.length > 1
-      ? "Move the last clip to the start"
-      : "Split this clip in half",
-    assets.find((a) => a.id === clip?.asset)?.meta?.audio
-      ? clip?.mute
-        ? "Unmute this clip"
-        : "Mute this clip"
-      : "Set this clip to 3 seconds",
-  ];
+  const examples = analyze
+    ? [
+        "Keep the main action",
+        ...(audible
+          ? [
+              "Cut the silence before the first words",
+              "Keep only the parts with speech",
+            ]
+          : ["Remove the opening still frames"]),
+      ]
+    : [
+        edit.ratio === "9:16"
+          ? "Make it square and fill the frame"
+          : "Make it vertical and fill the frame",
+        edit.clips.length > 1
+          ? "Move the last clip to the start"
+          : "Split this clip in half",
+        assets.find((a) => a.id === clip?.asset)?.meta?.audio
+          ? clip?.mute
+            ? "Unmute this clip"
+            : "Mute this clip"
+          : "Set this clip to 3 seconds",
+      ];
 
   useEffect(() => () => controller.current?.abort(), []);
   function reset() {
@@ -72,9 +163,20 @@ export function PromptEditor({
     setBase(undefined);
     setError("");
   }
+  function close() {
+    reset();
+    setAnalyze(false);
+    setCaptions(false);
+  }
   async function preview(event: FormEvent) {
     event.preventDefault();
-    if (controller.current || !prompt.trim() || !enabled || !clip) return;
+    if (
+      controller.current ||
+      (!prompt.trim() && !captions) ||
+      !enabled ||
+      !clip
+    )
+      return;
     const task = new AbortController();
     controller.current = task;
     setBusy(true);
@@ -83,7 +185,7 @@ export function PromptEditor({
     try {
       const result = await request<Proposal>(
         "/ai/edit",
-        { prompt, edit, selected, frame },
+        { prompt, edit, selected, frame, analyze, captions },
         "POST",
         task.signal,
       );
@@ -115,7 +217,7 @@ export function PromptEditor({
         ref={dialog}
         className="promptEditor"
         aria-labelledby="promptTitle"
-        onClose={reset}
+        onClose={close}
       >
         <div className="row">
           <h2 id="promptTitle">
@@ -138,8 +240,13 @@ export function PromptEditor({
           </>
         ) : proposal && next ? (
           <>
-            <p className="promptQuote">{prompt}</p>
+            <p className="promptQuote">
+              {proposal.reason ||
+                prompt ||
+                "Review the transcript before applying captions."}
+            </p>
             <Player
+              ref={review}
               component={SequencePreview}
               inputProps={{ edit: next, assets }}
               durationInFrames={lengthOf(next)}
@@ -173,11 +280,18 @@ export function PromptEditor({
                 </li>
               ))}
             </ol>
+            <CaptionList
+              edit={next}
+              change={(edit) => setProposal({ ...proposal, edit })}
+              seek={(n) => review.current?.seekTo(n)}
+            />
             <div className="promptActions">
               <button onClick={reset}>Revise prompt</button>
               <button
                 className="primary"
-                disabled={!enabled}
+                disabled={
+                  !enabled || timelineCaptions(next).some((c) => !c.text.trim())
+                }
                 onClick={() => {
                   apply(next);
                   setPrompt("");
@@ -198,10 +312,16 @@ export function PromptEditor({
               ref={field}
               id="editPrompt"
               aria-label="Describe your edit"
-              required
+              required={!captions}
               maxLength={600}
               rows={3}
-              placeholder="Keep the first 5 seconds, mute the audio and crop to 9:16…"
+              placeholder={
+                captions
+                  ? "Leave blank to caption the whole timeline, or describe an edit…"
+                  : analyze
+                    ? "Start when the speaker says hello and cut to the close-up…"
+                    : "Keep the first 5 seconds, mute the audio and crop to 9:16…"
+              }
               value={prompt}
               disabled={busy}
               onChange={(e) => {
@@ -219,6 +339,38 @@ export function PromptEditor({
                 }
               }}
             />
+            <div className="mediaOptions">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={analyze}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setAnalyze(e.target.checked);
+                    setError("");
+                  }}
+                />{" "}
+                Analyze video &amp; audio
+              </label>
+              <label
+                title={
+                  audible
+                    ? "Transcribe spoken dialogue"
+                    : "Add a clip with unmuted audio first"
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={captions}
+                  disabled={busy || !audible}
+                  onChange={(e) => {
+                    setCaptions(e.target.checked);
+                    setError("");
+                  }}
+                />{" "}
+                Auto captions
+              </label>
+            </div>
             <div className="suggestions">
               {examples.map((example) => (
                 <button
@@ -236,8 +388,16 @@ export function PromptEditor({
               ))}
             </div>
             <p>
-              Google receives your prompt and clip settings only. Gemini can’t
-              see or hear your footage. Leave out sensitive information.
+              {analyze
+                ? "Google receives a low-resolution video of this timeline, including unmuted audio, with your prompt and clip settings."
+                : captions
+                  ? "Google receives the timeline’s unmuted audio, prompt and clip settings to transcribe speech."
+                  : "Google receives your prompt and clip settings only. Select Analyze video & audio to edit by what happens in the footage."}{" "}
+              {analyze || captions
+                ? "Only share media you have permission to send. Google may review inputs and use them for training. "
+                : "Leave out sensitive information. "}
+              {captions &&
+                "New captions replace existing captions when applied."}
             </p>
             {(!enabled || error) && (
               <p role="alert">
@@ -252,10 +412,20 @@ export function PromptEditor({
               </button>
               <button
                 className="primary"
-                disabled={!enabled || !prompt.trim() || busy || !clip}
+                disabled={
+                  !enabled || (!prompt.trim() && !captions) || busy || !clip
+                }
               >
                 {busy && <LoaderCircle className="spin" />}
-                {busy ? "Preparing edit…" : "Preview edit"}
+                {busy
+                  ? analyze
+                    ? "Analyzing footage…"
+                    : captions
+                      ? "Transcribing…"
+                      : "Preparing edit…"
+                  : captions && !prompt.trim()
+                    ? "Generate captions"
+                    : "Preview edit"}
               </button>
             </div>
           </form>

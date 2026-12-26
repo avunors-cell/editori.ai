@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { subtitleFile } from "./subtitles";
 import {
   dimensions,
   FPS,
@@ -30,6 +32,7 @@ function execute(
   signal: AbortSignal,
   progress?: Report,
   seconds = 1,
+  cwd?: string,
 ) {
   const bin = probe
     ? process.env.FFPROBE_PATH || "ffprobe"
@@ -52,6 +55,7 @@ function execute(
   return new Promise<string>((resolve, reject) => {
     const p = spawn(bin, command, {
       windowsHide: true,
+      cwd,
       env: { ...process.env, GEMINI_API_KEY: undefined },
       signal,
       timeout: probe ? 20000 : 600000,
@@ -275,14 +279,17 @@ export async function prepare(
 
 export type Source = { file: string; meta: Metadata };
 export async function render(
-  job: Job,
+  job: Pick<Job, "draft">,
   sources: Source[],
   out: string,
   signal: AbortSignal,
   report: Report,
+  analysis = false,
 ) {
   const d = job.draft,
-    { width: w, height: h } = dimensions(d),
+    { width, height } = dimensions(d),
+    w = analysis ? (d.ratio === "16:9" ? 480 : 270) : width,
+    h = analysis ? (d.ratio === "9:16" ? 480 : 270) : height,
     frames = lengthOf(d);
   const still = d.format === "png",
     seconds = frames / FPS;
@@ -301,7 +308,7 @@ export async function render(
       seek = (clip.start - lead) / FPS;
     args.push(...input);
     if (!isPhoto) args.push("-ss", String(seek));
-    args.push("-t", String(sec + 0.2), "-i", file);
+    args.push("-t", String(sec + 0.2), "-i", resolve(file));
     const fit =
       clip.fit === "contain"
         ? "scale=" +
@@ -360,11 +367,19 @@ export async function render(
       ":v=1:a=" +
       (audio ? "1[video][sound]" : "0[video]"),
   );
+  // The worker owns a private scratch directory. No subtitle content or
+  // user-supplied paths are interpolated into the FFmpeg filter graph.
+  const subtitles = analysis ? undefined : subtitleFile(d);
+  const cwd = dirname(resolve(out));
+  if (subtitles) {
+    await writeFile(join(cwd, "captions.ass"), subtitles, { flag: "wx" });
+    filters.push("[video]ass=filename=captions.ass[captioned]");
+  }
   args.push(
     "-filter_complex",
     filters.join(";"),
     "-map",
-    "[video]",
+    subtitles ? "[captioned]" : "[video]",
     "-map_metadata",
     "-1",
     "-threads",
@@ -379,7 +394,7 @@ export async function render(
         "-c:a",
         "aac",
         "-b:a",
-        "192k",
+        analysis ? "64k" : "192k",
         "-ar",
         "48000",
       );
@@ -390,7 +405,8 @@ export async function render(
       "veryfast",
       ...lowMemory,
       "-crf",
-      "19",
+      analysis ? "27" : "19",
+      ...(analysis ? ["-maxrate", "720k", "-bufsize", "900k"] : []),
       "-pix_fmt",
       "yuv420p",
       "-movflags",
@@ -401,7 +417,7 @@ export async function render(
       String(seconds),
     );
   }
-  await execute(false, [...args, out], signal, report, seconds);
+  await execute(false, [...args, resolve(out)], signal, report, seconds, cwd);
   const check = await inspect(out, signal);
   const bytes = (await stat(out)).size;
   if (
@@ -422,4 +438,32 @@ export async function render(
     signal,
   );
   return { bytes, sha256: await digest(out) };
+}
+
+export async function audioForCaptions(
+  file: string,
+  out: string,
+  signal: AbortSignal,
+) {
+  await execute(
+    false,
+    [
+      ...input,
+      "-i",
+      file,
+      "-map",
+      "0:a:0",
+      "-vn",
+      "-map_metadata",
+      "-1",
+      "-ac",
+      "1",
+      "-ar",
+      "16000",
+      "-c:a",
+      "pcm_s16le",
+      out,
+    ],
+    signal,
+  );
 }

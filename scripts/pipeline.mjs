@@ -305,6 +305,68 @@ async function verifyCuts(photo) {
     file("tone.mov"),
   );
   const blue = await ingest("tone.mov");
+  const captioned = {
+    ...clip(blue, 24, 15),
+    captions: [{ start: 21, end: 30, text: "A visible caption" }],
+  };
+  await checkRender(
+    "Timed captions after a cut",
+    edit([clip(photo, 6), captioned], 720),
+    true,
+    (output) => {
+      const samples = ff(
+        "-i",
+        output,
+        "-vf",
+        "crop=960:220:160:480,scale=320:74",
+        "-pix_fmt",
+        "gray",
+        "-f",
+        "rawvideo",
+        "-",
+      );
+      const bright = (n) =>
+        samples.subarray(n * 320 * 74, (n + 1) * 320 * 74).some((v) => v > 180);
+      for (const n of [11, 12, 20, 21])
+        assert.equal(
+          bright(n),
+          n >= 12 && n < 21,
+          "Caption boundary at frame " + n,
+        );
+    },
+  );
+  await checkRender(
+    "Captioned frame",
+    edit(
+      [
+        {
+          ...captioned,
+          start: 21,
+          frames: 1,
+          captions: [{ start: 21, end: 22, text: "Frame" }],
+        },
+      ],
+      720,
+      "1:1",
+      "png",
+    ),
+    false,
+    (output) => {
+      const pixels = ff(
+        "-i",
+        output,
+        "-pix_fmt",
+        "gray",
+        "-f",
+        "rawvideo",
+        "-",
+      );
+      assert(
+        pixels.some((v) => v > 180),
+        "Missing PNG caption",
+      );
+    },
+  );
   await checkRender(
     "Clip order and audio alignment",
     edit([

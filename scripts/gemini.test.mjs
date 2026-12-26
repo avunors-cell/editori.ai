@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { GeminiError, generateText } from "../server/gemini.ts";
 import { editRequest, proposeEdit } from "../server/ai-edit.ts";
+import { draft, timelineCaptions, trimCaptions } from "../shared/contracts.ts";
+import { subtitleFile } from "../server/subtitles.ts";
 
 // Never use credentials or the network in this suite.
 const usageMetadata = {
@@ -62,6 +64,135 @@ function fixture() {
 const segment = { clip: 1, start: 0, frames: 75, fit: "contain", mute: false };
 const modelReply = (clips) =>
   reply("STOP", JSON.stringify({ ratio: "16:9", size: "1080", clips }));
+
+test("only attaches requested media and anchors speech to a trimmed and reordered source", async (t) => {
+  const { owner, sources, request } = fixture();
+  request.edit.clips[0].start = 30;
+  const media = t.mock.fn(async (_edit, _assets, video) => ({
+    mimeType: video ? "video/mp4" : "audio/wav",
+    data: "AA==",
+  }));
+  const run = (patch) =>
+    proposeEdit(
+      owner,
+      editRequest.parse({ ...request, ...patch }),
+      sources,
+      new AbortController().signal,
+      media,
+    );
+  const speech = [{ startSeconds: 0.5, endSeconds: 2, text: "Good morning." }];
+  const send = t.mock.method(globalThis, "fetch", async () =>
+    reply("STOP", JSON.stringify({ speech })),
+  );
+  const captioned = await run({ captions: true, prompt: "" });
+  assert.equal(captioned.edit.clips[0].start, 30);
+  assert.equal(captioned.edit.clips[0].frames, 150);
+  assert.deepEqual(captioned.edit.clips[0].captions, [
+    { start: 45, end: 90, text: "Good morning." },
+  ]);
+  assert.equal(captioned.edit.clips[1].captions, undefined);
+  const reason = "The first person starts speaking.";
+  send.mock.mockImplementation(async () =>
+    reply(
+      "STOP",
+      JSON.stringify({
+        speech,
+        reason,
+        ratio: "16:9",
+        size: "1080",
+        segments: [
+          { startSeconds: 5, endSeconds: 6, fit: "keep", audio: "keep" },
+          { startSeconds: 1, endSeconds: 3, fit: "keep", audio: "keep" },
+        ],
+      }),
+    ),
+  );
+  const result = await run({ analyze: true, captions: true });
+  assert.equal(result.reason, reason);
+  assert.deepEqual(timelineCaptions(result.edit), [
+    { index: 1, i: 0, start: 30, end: 60, text: "Good morning." },
+  ]);
+  for (const [i, type] of ["audio/wav", "video/mp4"].entries()) {
+    const data = JSON.parse(send.mock.calls[i].arguments[1].body);
+    assert.deepEqual(data.contents[0].parts[0].inlineData, {
+      mimeType: type,
+      data: "AA==",
+    });
+  }
+  send.mock.mockImplementation(async () => modelReply([segment]));
+  await run({ edit: captioned.edit });
+  const body = send.mock.calls[2].arguments[1].body;
+  assert(!body.includes("inlineData") && !body.includes("Good morning."));
+  assert.equal(media.mock.callCount(), 2);
+});
+
+test("blocks silent captions, cross-workspace analysis and invalid transcripts", async (t) => {
+  const { owner, sources, request } = fixture();
+  const media = t.mock.fn(async () => ({
+    mimeType: "audio/wav",
+    data: "AA==",
+  }));
+  const run = () =>
+    proposeEdit(
+      owner,
+      { ...request, captions: true, prompt: "" },
+      sources,
+      new AbortController().signal,
+      media,
+    );
+  const send = t.mock.method(globalThis, "fetch", async () =>
+    reply("STOP", JSON.stringify({ speech: [] })),
+  );
+  request.edit.clips[0].mute = true;
+  await assert.rejects(run(), { status: 422 });
+  request.edit.clips[0].mute = false;
+  sources[0].owner = "other";
+  await assert.rejects(run(), { status: 404 });
+  assert.equal(media.mock.callCount(), 0);
+  sources[0].owner = owner;
+  await assert.rejects(run(), { status: 422 });
+  send.mock.mockImplementation(async () =>
+    reply(
+      "STOP",
+      JSON.stringify({
+        speech: [{ startSeconds: 3, endSeconds: 1, text: "oops" }],
+      }),
+    ),
+  );
+  await assert.rejects(run(), { status: 502 });
+});
+
+test("captions follow splits and copies, and subtitle text cannot inject ASS commands", () => {
+  const {
+    request: { edit },
+  } = fixture();
+  const clip = {
+    ...edit.clips[0],
+    captions: [{ start: 30, end: 90, text: "{\\pos(1,2)}Hello\\Nworld" }],
+  };
+  const head = trimCaptions({ ...clip, frames: 60 });
+  const tail = trimCaptions({ ...clip, start: 60, frames: 90 });
+  const next = draft.parse({ ...edit, clips: [head, tail, head] });
+  assert.deepEqual(
+    timelineCaptions(next).map((c) => [c.start, c.end]),
+    [
+      [30, 60],
+      [60, 90],
+      [180, 210],
+    ],
+  );
+  const ass = subtitleFile(next);
+  assert(!ass.includes("\\pos") && !ass.includes("\\N"));
+  assert.match(ass, /0:00:00\.99,0:00:01\.99/);
+  for (const captions of [
+    [{ start: 0, end: 151, text: "a" }],
+    [{ start: 0, end: 1, text: "a\nb" }],
+    [...clip.captions, ...clip.captions],
+  ])
+    assert.throws(() =>
+      draft.parse({ ...edit, clips: [{ ...clip, captions }] }),
+    );
+});
 
 test("maps numbered cuts back to owned assets without sending identifiers or filenames", async (t) => {
   const { owner, sources, request, run } = fixture();

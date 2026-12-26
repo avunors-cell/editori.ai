@@ -30,14 +30,18 @@ export class GeminiError extends Error {}
 export async function generateText(
   prompt: string,
   signal?: AbortSignal,
-  structured?: { instruction: string; schema: object },
+  structured?: {
+    instruction: string;
+    schema: object;
+    media?: { mimeType: string; data: string };
+  },
 ) {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) throw new GeminiError("Set GEMINI_API_KEY from Google AI Studio.");
   if (!prompt.trim() || Buffer.byteLength(prompt) > (structured ? 12288 : 4096))
     throw new GeminiError("Invalid prompt length.");
 
-  const timeout = AbortSignal.timeout(20_000);
+  const timeout = AbortSignal.timeout(structured?.media ? 50_000 : 20_000);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   try {
     const response = await fetch(url, {
@@ -49,12 +53,20 @@ export async function generateText(
         "x-goog-api-key": key,
       },
       body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        contents: [
+          {
+            role: "user",
+            parts: [
+              ...(structured?.media ? [{ inlineData: structured.media }] : []),
+              { text: prompt },
+            ],
+          },
+        ],
         ...(structured && {
           systemInstruction: { parts: [{ text: structured.instruction }] },
         }),
         generationConfig: {
-          maxOutputTokens: structured ? 2048 : 512,
+          maxOutputTokens: structured?.media ? 8192 : structured ? 2048 : 512,
           candidateCount: 1,
           ...(structured && {
             responseMimeType: "application/json",

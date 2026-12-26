@@ -56,7 +56,10 @@ async function forward(
       body,
       redirect: "manual",
       cache: "no-store",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(25000)]),
+      signal: AbortSignal.any([
+        request.signal,
+        AbortSignal.timeout(path.join("/") === "ai/edit" ? 90_000 : 25_000),
+      ]),
     });
     for (const name of [
       "Content-Type",
