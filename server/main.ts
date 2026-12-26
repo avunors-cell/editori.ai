@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
 import { serve } from "@hono/node-server";
 import { Hono, type Context } from "hono";
@@ -61,6 +62,12 @@ if (Boolean(publicApi) !== Boolean(webOrigin))
   throw Error("Set both CUTROOM_PUBLIC_API_ORIGIN and CUTROOM_WEB_ORIGIN.");
 if (publicApi && files.mode !== "r2")
   throw Error("Hosted staging requires private R2 storage.");
+const proxyToken = process.env.CUTROOM_PROXY_TOKEN;
+if (proxyToken && (!publicApi || proxyToken.length < 32))
+  throw Error(
+    "Configure hosted origins and a proxy token of at least 32 characters.",
+  );
+const expectedProxy = proxyToken ? Buffer.from(proxyToken) : undefined;
 const webPort = Number(process.env.PORT ?? 3000);
 const allowed = webOrigin
   ? [webOrigin.origin]
@@ -69,6 +76,14 @@ const allowedHosts = publicApi
   ? [publicApi.host]
   : ["127.0.0.1:" + port, "localhost:" + port];
 api.use("*", async (c, next) => {
+  if (expectedProxy) {
+    const presented = Buffer.from(c.req.header("X-Cutroom-Proxy") ?? "");
+    if (
+      presented.length !== expectedProxy.length ||
+      !timingSafeEqual(presented, expectedProxy)
+    )
+      fail(403, "Media proxy authorization required.");
+  }
   const origin = c.req.header("Origin");
   const host = c.req.header("host");
   if (

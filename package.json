@@ -23,6 +23,7 @@
     "benchmark:r2:live": "node --env-file-if-exists=.env.media --import tsx scripts/pipeline.mjs --r2-live --concurrent",
     "dev": "concurrently -k -n media,web \"npm run media\" \"npm run web\"",
     "media": "node --env-file-if-exists=.env.media --import tsx server/main.ts",
+    "staging:media": "node --env-file=.env.staging --import tsx server/main.ts",
     "format": "prettier --write app server shared",
     "web": "next dev --hostname 127.0.0.1",
     "build": "next build",

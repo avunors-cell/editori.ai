@@ -4,6 +4,17 @@ Use one private GitHub repository for source, Vercel for Next.js, and a private 
 
 ## Environment
 
+### Staging without a domain
+
+The protected Vercel app can use its Vercel URL as the single browser origin. Its `/v1` route forwards small API commands to the local renderer through a Cloudflare Quick Tunnel. The renderer accepts only requests with the shared proxy secret. R2 handles uploads, previews and downloads directly. Keep Vercel Authentication enabled for all deployments. Quick Tunnel URLs change when restarted and are intended for testing.
+
+1. Put the staging bucket's Object Read & Write access key and secret in the ignored `.env.staging` file. Use a staging data directory and port separate from local development. Configure both hosted origins to the exact Vercel alias and set a random `CUTROOM_PROXY_TOKEN` of at least 32 characters.
+2. Run `npm run staging:media` and leave the renderer running. Start `cloudflared tunnel --url http://127.0.0.1:4329 --http-host-header editori-ai.vercel.app` for the staging port and hostname used in this checkout.
+3. Set `CUTROOM_MEDIA_UPSTREAM` to the tunnel HTTPS origin and `CUTROOM_PROXY_TOKEN` to the same secret as the renderer in the Vercel Production environment. Set `NEXT_PUBLIC_CUTROOM_API_ORIGIN=https://editori-ai.vercel.app` and deploy. Visit that alias for the workspace cookie and R2 CORS to work.
+4. Open the alias and test the upload and export flow below. If the tunnel restarts, update its upstream origin in Vercel and redeploy.
+
+### Staging with a domain
+
 Choose two HTTPS subdomains on the same registrable domain, such as `editor.example.com` and `media.example.com`. The workspace cookie uses `SameSite=Strict`, so use the custom editor domain for staging. Keep the editor and the media hostname access-restricted. The media tunnel must support credentialed requests and allow CORS preflight from the editor. Test both in a browser before inviting users.
 
 | Location | Setting |
