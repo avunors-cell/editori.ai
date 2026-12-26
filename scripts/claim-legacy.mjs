@@ -1,4 +1,8 @@
-import { db } from "../server/queue.ts";
+import "../server/queue.ts";
+import "../server/accounts.ts";
+import { sqlite as db } from "../server/catalogue.ts";
+if (!db)
+  throw Error("Run this importer against the original local SQLite catalogue.");
 const name = process.argv[2]?.toLowerCase();
 if (!name)
   throw Error("Specify the local username to receive pre-account media");

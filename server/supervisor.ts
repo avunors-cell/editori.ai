@@ -76,6 +76,8 @@ export async function scale(url: string, token: string) {
               CUTROOM_WORKER_ID: node + "_" + randomUUID(),
               R2_SECRET_ACCESS_KEY: undefined,
               R2_ACCESS_KEY_ID: undefined,
+              CUTROOM_DATABASE_URL: undefined,
+              CUTROOM_PROXY_TOKEN: undefined,
             },
           });
         } catch (error) {

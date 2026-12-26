@@ -1,9 +1,6 @@
-import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { db, sqlite, json, serialize } from "./catalogue";
 import {
-  root,
   mode,
   clearScratch,
   removePublished,
@@ -18,45 +15,58 @@ import { MediaError, prepare } from "./media";
 import { budget, ingestMiB } from "./memory";
 import type { Job } from "../shared/contracts";
 
-mkdirSync(root, { recursive: true });
-export const db = new DatabaseSync(join(root, mode + ".sqlite"));
-db.exec(
+sqlite?.exec(
   "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL)",
 );
 export function records<T extends { id: string; created: number }>(
   kind: string,
 ) {
-  function decode(row: any): T {
+  function decode(row: { body: string }): T {
     return JSON.parse(row.body);
   }
+  const time = json("created", true);
   return {
-    get(id: string): T | undefined {
-      const row = db
-        .prepare("SELECT body FROM records WHERE id=? AND kind=?")
-        .get(id, kind);
+    async get(id: string): Promise<T | undefined> {
+      const row = await db.get(
+        "SELECT body FROM records WHERE id=? AND kind=?",
+        id,
+        kind,
+      );
       return row ? decode(row) : undefined;
     },
-    owned(owner: string) {
-      return db
-        .prepare(
-          "SELECT body FROM records WHERE kind=? AND json_extract(body,'$.owner')=? ORDER BY rowid DESC",
+    async owned(owner: string) {
+      return (
+        await db.query(
+          "SELECT body FROM records WHERE kind=? AND " +
+            json("owner") +
+            "=? ORDER BY " +
+            time +
+            " DESC,id DESC",
+          kind,
+          owner,
         )
-        .all(kind, owner)
-        .map(decode);
+      ).map(decode);
     },
-    all() {
-      return db
-        .prepare("SELECT body FROM records WHERE kind=? ORDER BY rowid DESC")
-        .all(kind)
-        .map(decode);
+    async all() {
+      return (
+        await db.query(
+          "SELECT body FROM records WHERE kind=? ORDER BY " +
+            time +
+            " DESC,id DESC",
+          kind,
+        )
+      ).map(decode);
     },
-    save(obj: T) {
-      db.prepare(
-        "INSERT INTO records VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body WHERE kind=excluded.kind",
-      ).run(obj.id, kind, JSON.stringify(obj));
+    async save(obj: T) {
+      await db.run(
+        "INSERT INTO records VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body WHERE records.kind=excluded.kind",
+        obj.id,
+        kind,
+        JSON.stringify(obj),
+      );
     },
-    delete(id: string) {
-      db.prepare("DELETE FROM records WHERE id=? AND kind=?").run(id, kind);
+    async delete(id: string) {
+      await db.run("DELETE FROM records WHERE id=? AND kind=?", id, kind);
     },
   };
 }
@@ -74,16 +84,17 @@ if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64)
 export const maxExports = Number(process.env.CUTROOM_QUEUE_LIMIT ?? 1000);
 if (!Number.isInteger(maxExports) || maxExports < 1 || maxExports > 10000)
   throw Error("CUTROOM_QUEUE_LIMIT must be between 1 and 10000");
-db.exec(
-  `CREATE INDEX IF NOT EXISTS queue_state ON records(kind,json_extract(body,'$.state'),json_extract(body,'$.created'))`,
+sqlite?.exec(
+  "CREATE INDEX IF NOT EXISTS queue_state ON records(kind,json_extract(body,'$.state'),json_extract(body,'$.created'))",
 );
-const depth = db.prepare(
-  "SELECT count(*) AS n FROM records WHERE kind='export' AND json_extract(body,'$.state') IN ('queued','rendering')",
-);
-export const outstanding = () => Number(depth.get()!.n);
-const nextJob = db.prepare(
-  "SELECT body FROM records WHERE kind='export' AND json_extract(body,'$.state')='queued' AND coalesce(json_extract(body,'$.availableAt'),0)<=? ORDER BY json_extract(body,'$.created'),rowid LIMIT 1",
-);
+export const outstanding = async () =>
+  Number(
+    (await db.get(
+      "SELECT count(*) AS n FROM records WHERE kind='export' AND " +
+        json("state") +
+        " IN ('queued','rendering')",
+    ))!.n,
+  );
 export const leaseMs = Number(process.env.CUTROOM_LEASE_MS ?? 30000);
 if (!Number.isInteger(leaseMs) || leaseMs < 2000 || leaseMs > 300000)
   throw Error("Invalid lease duration");
@@ -95,9 +106,18 @@ export type Lease = {
 };
 export const leases = new Map<string, Lease>();
 const active = new Map<string, AbortController>();
-export function claim(worker: string) {
+export async function claim(worker: string) {
   if (active.size + leases.size >= concurrency) return;
-  const row = nextJob.get(Date.now());
+  const row = await db.get(
+    "SELECT body FROM records WHERE kind='export' AND " +
+      json("state") +
+      "='queued' AND coalesce(" +
+      json("availableAt", true) +
+      ",0)<=? ORDER BY " +
+      json("created", true) +
+      ",id LIMIT 1",
+    Date.now(),
+  );
   if (!row) return;
   const job: Job = JSON.parse(String(row.body));
   const token = randomUUID();
@@ -105,7 +125,7 @@ export function claim(worker: string) {
   job.state = "rendering";
   job.started = Date.now();
   job.progress = 0;
-  jobs.save(job);
+  await jobs.save(job);
   leases.set(job.id, {
     worker,
     token,
@@ -114,7 +134,7 @@ export function claim(worker: string) {
   });
   return { job, token, leaseMs };
 }
-function retry(job: Job, permanent = false) {
+async function retry(job: Job, permanent = false) {
   if (job.artifact) {
     void removePublished(job.id, job.artifact).catch((e) =>
       console.error(message(e)),
@@ -132,24 +152,28 @@ function retry(job: Job, permanent = false) {
     job.availableAt = Date.now() + 500 * 2 ** ((job.attempts ?? 1) - 1);
     job.progress = 0;
   }
-  jobs.save(job);
+  await jobs.save(job);
 }
-export function failAttempt(id: string, token: string, permanent = false) {
+export async function failAttempt(
+  id: string,
+  token: string,
+  permanent = false,
+) {
   if (leases.get(id)?.token !== token) return;
-  const job = jobs.get(id);
-  if (job?.state === "rendering") retry(job, permanent);
+  const job = await jobs.get(id);
+  if (job?.state === "rendering") await retry(job, permanent);
   leases.delete(id);
   schedule();
 }
-export function reap() {
+export async function reap() {
   for (const [id, l] of leases)
-    if (l.expires <= Date.now()) failAttempt(id, l.token);
+    if (l.expires <= Date.now()) await failAttempt(id, l.token);
 }
-export function cancel(id: string) {
-  const job = jobs.get(id);
+export async function cancel(id: string) {
+  const job = await jobs.get(id);
   if (job && working(job)) {
     job.state = "cancelled";
-    jobs.save(job);
+    await jobs.save(job);
     leases.delete(id);
     schedule();
   }
@@ -170,9 +194,6 @@ function progress(write: (pct: number) => void) {
   };
 }
 async function ingest(a: Upload, signal: AbortSignal) {
-  a.state = "processing";
-  a.progress = 0;
-  uploads.save(a);
   const image = !/\.(mp4|mov)$/i.test(a.name);
   const attempt = randomUUID();
   const thumb = path(a.id, attempt + ".jpg"),
@@ -186,8 +207,10 @@ async function ingest(a: Upload, signal: AbortSignal) {
       thumb,
       signal,
       progress((p) => {
-        a.progress = p;
-        uploads.save(a);
+        const snapshot = { ...a, progress: p };
+        void serialize(() => uploads.save(snapshot)).catch((e) =>
+          console.error(message(e)),
+        );
       }),
     );
     await publish(a.id, "thumbnail.jpg", thumb, "image/jpeg", signal);
@@ -204,7 +227,7 @@ async function ingest(a: Upload, signal: AbortSignal) {
     a.state = "failed";
     a.error = message(e);
   } finally {
-    uploads.save(a);
+    await serialize(() => uploads.save(a));
     await clearScratch(a.id);
     if (mode === "r2") await remove(path(a.id, "source"));
   }
@@ -212,8 +235,15 @@ async function ingest(a: Upload, signal: AbortSignal) {
 // Native imports share the global budget with distributed leases.
 let pending: NodeJS.Timeout | undefined;
 export function schedule() {
+  if (pending) return;
+  pending = setTimeout(() => {
+    pending = undefined;
+    void serialize(scheduleReady).catch((e) => console.error(message(e)));
+  }, 0);
+}
+async function scheduleReady() {
   if (active.size + leases.size >= concurrency) return;
-  for (const a of uploads.all().reverse()) {
+  for (const a of (await uploads.all()).reverse()) {
     if (active.size + leases.size >= concurrency) break;
     if (a.state !== "queued" || active.has(a.id)) continue;
     const release = budget.acquire(ingestMiB);
@@ -224,25 +254,34 @@ export function schedule() {
       }, 1000);
       break;
     }
+    a.state = "processing";
+    a.progress = 0;
+    try {
+      await uploads.save(a);
+    } catch (error) {
+      release();
+      throw error;
+    }
     const controller = new AbortController();
     active.set(a.id, controller);
-    ingest(a, controller.signal)
+    void ingest(a, controller.signal)
       .catch((e) => console.error(message(e)))
       .finally(() => {
         release();
         active.delete(a.id);
-        setImmediate(schedule);
+        schedule();
       });
   }
 }
-export function recover() {
-  for (const a of uploads.all())
+
+export async function recover() {
+  for (const a of await uploads.all())
     if (a.state === "processing")
-      uploads.save({ ...a, state: "queued", progress: 0 });
-  for (const j of jobs.all())
+      await uploads.save({ ...a, state: "queued", progress: 0 });
+  for (const j of await jobs.all())
     if (j.state === "rendering") {
-      void clearScratch(j.id).catch((e) => console.error(message(e)));
-      retry(j);
+      await clearScratch(j.id).catch((e) => console.error(message(e)));
+      await retry(j);
     }
   schedule();
 }

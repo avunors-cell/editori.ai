@@ -20,6 +20,7 @@ import {
 import { digest } from "./media";
 import * as files from "./storage";
 import { scale } from "./supervisor";
+import { serialize } from "./catalogue";
 
 export function startBroker() {
   const external = process.env.CUTROOM_REMOTE_ONLY === "1";
@@ -51,55 +52,63 @@ export function startBroker() {
       ? lease
       : null;
   };
-  api.get("/demand", (c) =>
+  api.get("/demand", async (c) =>
     c.json({
       limit: concurrency,
-      outstanding: outstanding(),
+      outstanding: await outstanding(),
       running: leases.size,
       workers: [...leases.values()].map((l) => l.worker),
     }),
   );
-  api.post("/claim", (c) => {
-    const worker = c.req.header("X-Worker");
-    if (!worker || !/^[a-zA-Z0-9_-]{1,90}$/.test(worker))
-      return c.body(null, 400);
-    const result = claim(worker);
-    if (!result) return c.body(null, 204);
-    const assets = [...new Set(result.job.draft.clips.map((x) => x.asset))].map(
-      (id) => ({ id, meta: uploads.get(id)?.meta }),
-    );
-    if (assets.some((a) => !a.meta)) {
-      failAttempt(result.job.id, result.token, true);
+  api.post("/claim", (c) =>
+    serialize(async () => {
+      const worker = c.req.header("X-Worker");
+      if (!worker || !/^[a-zA-Z0-9_-]{1,90}$/.test(worker))
+        return c.body(null, 400);
+      const result = await claim(worker);
+      if (!result) return c.body(null, 204);
+      const assets = await Promise.all(
+        [...new Set(result.job.draft.clips.map((x) => x.asset))].map(
+          async (id) => ({ id, meta: (await uploads.get(id))?.meta }),
+        ),
+      );
+      if (assets.some((a) => !a.meta)) {
+        await failAttempt(result.job.id, result.token, true);
+        return c.body(null, 204);
+      }
+      return c.json({ ...result, assets });
+    }),
+  );
+  api.post("/:id/heartbeat", (c) =>
+    serialize(async () => {
+      const l = current(c);
+      if (!l) return c.body(null, 409);
+      const id = c.req.param("id");
+      const pct = Number(c.req.header("X-Progress"));
+      const j = (await jobs.get(id))!;
+      if (Number.isInteger(pct) && pct > j.progress && pct < 100)
+        await jobs.save({ ...j, progress: pct });
+      l.expires = Date.now() + leaseMs;
       return c.body(null, 204);
-    }
-    return c.json({ ...result, assets });
-  });
-  api.post("/:id/heartbeat", (c) => {
-    const l = current(c);
-    if (!l) return c.body(null, 409);
-    const id = c.req.param("id");
-    const pct = Number(c.req.header("X-Progress"));
-    const j = jobs.get(id)!;
-    if (Number.isInteger(pct) && pct > j.progress && pct < 100)
-      jobs.save({ ...j, progress: pct });
-    l.expires = Date.now() + leaseMs;
-    return c.body(null, 204);
-  });
-  api.post("/:id/fail", (c) => {
-    const l = current(c);
-    if (!l) return c.body(null, 409);
-    failAttempt(
-      c.req.param("id"),
-      l.token,
-      c.req.header("X-Invalid-Media") === "1",
-    );
-    return c.body(null, 204);
-  });
+    }),
+  );
+  api.post("/:id/fail", (c) =>
+    serialize(async () => {
+      const l = current(c);
+      if (!l) return c.body(null, 409);
+      await failAttempt(
+        c.req.param("id"),
+        l.token,
+        c.req.header("X-Invalid-Media") === "1",
+      );
+      return c.body(null, 204);
+    }),
+  );
   api.get("/:id/source/:asset", async (c) => {
     const { id, asset } = c.req.param();
     if (
       !current(c) ||
-      !jobs.get(id)?.draft.clips.some((k) => k.asset === asset)
+      !(await jobs.get(id))?.draft.clips.some((k) => k.asset === asset)
     )
       return c.body(null, 409);
     const url = await files.signedRead(asset, "source", false);
@@ -115,7 +124,7 @@ export function startBroker() {
     const l = current(c),
       id = c.req.param("id");
     if (!l || l.publishing) return c.body(null, 409);
-    const job = jobs.get(id)!;
+    const job = (await jobs.get(id))!;
     const sha256 = c.req.header("X-Checksum"),
       bytes = Number(c.req.header("Content-Length"));
     const body = c.req.raw.body;
@@ -131,6 +140,7 @@ export function startBroker() {
       bytes > 2_000_000_000
     )
       return c.body(null, 400);
+    if (!current(c) || l.publishing) return c.body(null, 409);
     l.publishing = true;
     const attempt = randomUUID(),
       leaf = "result-" + attempt + "." + job.draft.format;
@@ -147,9 +157,13 @@ export function startBroker() {
         (await digest(temporary)) !== sha256
       )
         throw Error("Output integrity mismatch");
-      if (!current(c)) return c.body(null, 409);
-      // Record the candidate before uploading so restart recovery can remove an orphan.
-      jobs.save({ ...jobs.get(id)!, artifact: leaf });
+      const candidate = await serialize(async () => {
+        if (!current(c)) return false;
+        // Record the candidate before uploading so restart recovery can remove an orphan.
+        await jobs.save({ ...(await jobs.get(id))!, artifact: leaf });
+        return true;
+      });
+      if (!candidate) return c.body(null, 409);
       await files.publish(
         id,
         leaf,
@@ -158,25 +172,27 @@ export function startBroker() {
         c.req.raw.signal,
       );
       // Publish only the pointer belonging to the still-current attempt.
-      if (!current(c)) {
-        await files.removePublished(id, leaf);
-        return c.body(null, 409);
-      }
-      jobs.save({
-        ...job,
-        artifact: leaf,
-        workerHost: l.worker.split("_")[0],
-        sha256,
-        bytes,
-        finished: Date.now(),
-        state: "ready",
-        progress: 100,
+      const committed = await serialize(async () => {
+        if (!current(c)) return false;
+        await jobs.save({
+          ...job,
+          artifact: leaf,
+          workerHost: l.worker.split("_")[0],
+          sha256,
+          bytes,
+          finished: Date.now(),
+          state: "ready",
+          progress: 100,
+        });
+        leases.delete(id);
+        schedule();
+        return true;
       });
-      leases.delete(id);
-      schedule();
-      return c.body(null, 204);
+      if (committed) return c.body(null, 204);
+      await files.removePublished(id, leaf);
+      return c.body(null, 409);
     } catch (e) {
-      failAttempt(id, l.token);
+      await serialize(() => failAttempt(id, l.token));
       console.error(
         "Result upload failed",
         e instanceof Error ? e.message : "unknown",
@@ -186,7 +202,10 @@ export function startBroker() {
       await files.remove(temporary);
     }
   });
-  setInterval(reap, Math.min(1000, leaseMs / 3)).unref();
+  setInterval(
+    () => void serialize(reap).catch(console.error),
+    Math.min(1000, leaseMs / 3),
+  ).unref();
   serve({ fetch: api.fetch, hostname: "127.0.0.1", port }, (address) => {
     if (!external) scale("http://127.0.0.1:" + address.port, secret);
   });

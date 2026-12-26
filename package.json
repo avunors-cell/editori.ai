@@ -23,7 +23,7 @@
     "benchmark:r2:live": "node --env-file-if-exists=.env.media --import tsx scripts/pipeline.mjs --r2-live --concurrent",
     "dev": "concurrently -k -n media,web \"npm run media\" \"npm run web\"",
     "media": "node --env-file-if-exists=.env.media --import tsx server/main.ts",
-    "staging:media": "node --env-file=.env.staging --import tsx server/main.ts",
+    "staging:media": "node --env-file=.env.staging --env-file-if-exists=.env.supabase.runtime --import tsx server/main.ts",
     "format": "prettier --write app server shared",
     "web": "next dev --hostname 127.0.0.1",
     "build": "next build",
@@ -36,6 +36,7 @@
     "@fontsource-variable/manrope": "6.0.0",
     "@hono/node-server": "2.2.0",
     "@remotion/player": "4.0.551",
+    "@supabase/supabase-js": "2.121.0",
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
@@ -44,6 +45,7 @@
     "koffi": "3.5.1",
     "lucide-react": "1.96.0",
     "next": "16.5.3",
+    "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "remotion": "4.0.551",
@@ -52,6 +54,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@types/pg": "8.23.1",
     "miniflare": "5.20261217.1",
     "prettier": "3.10.3"
   }

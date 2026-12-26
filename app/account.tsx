@@ -19,6 +19,8 @@ export function AccountGate({
   const [error, setError] = useState("");
   const [signup, setSignup] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [provider, setProvider] = useState<"local" | "supabase">();
+  const [notice, setNotice] = useState("");
   const preview = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let live = true;
@@ -27,6 +29,13 @@ export function AccountGate({
       setUser(null);
     }
     window.addEventListener("cutroom-logout", logout);
+    request<{ provider: "local" | "supabase" }>("/auth/config")
+      .then((config) => {
+        if (live) setProvider(config.provider);
+      })
+      .catch(() => {
+        if (live) setError("Media service unavailable. Reload to retry.");
+      });
     request<Account>("/auth/session")
       .then((a) => {
         if (live) {
@@ -57,11 +66,20 @@ export function AccountGate({
     const form = new FormData(e.currentTarget);
     setBusy(true);
     setError("");
+    setNotice("");
     try {
-      await request(signup ? "/auth/register" : "/auth/login", {
-        name: form.get("name"),
-        password: form.get("password"),
-      });
+      const result = await request<{ confirmationRequired?: boolean }>(
+        signup ? "/auth/register" : "/auth/login",
+        {
+          name: form.get("name"),
+          password: form.get("password"),
+        },
+      );
+      if (result.confirmationRequired) {
+        setSignup(false);
+        setNotice("Check your email for a confirmation link, then sign in.");
+        return;
+      }
       const a = await request<Account>("/auth/session");
       bindWorkspace(a.id);
       setUser(a);
@@ -74,6 +92,7 @@ export function AccountGate({
   if (user) return children(user);
   if (user === undefined)
     return <main className="accountLoading">Opening Cutroom…</main>;
+  const emailMode = provider === "supabase";
   return (
     <main className="entrance">
       <section className="entryForm">
@@ -87,19 +106,22 @@ export function AccountGate({
           <h1>{signup ? "Create your workspace" : "Welcome back"}</h1>
           <p>
             {signup
-              ? "Choose a username and password for this installation."
+              ? emailMode
+                ? "Create an account with your email address."
+                : "Choose a username and password for this installation."
               : "Sign in to open your media, timeline and exports."}
           </p>
           <label>
-            Username
+            {emailMode ? "Email address" : "Username"}
             <input
               name="name"
+              type={emailMode ? "email" : "text"}
               required
               autoCapitalize="none"
               autoComplete="username"
               minLength={3}
-              maxLength={32}
-              placeholder="Your username"
+              maxLength={emailMode ? 254 : 32}
+              placeholder={emailMode ? "you@example.com" : "Your username"}
             />
           </label>
           <label>
@@ -110,12 +132,13 @@ export function AccountGate({
               type="password"
               autoComplete={signup ? "new-password" : "current-password"}
               minLength={12}
-              maxLength={256}
+              maxLength={emailMode ? 72 : 256}
               placeholder={signup ? "At least 12 characters" : "Your password"}
             />
           </label>
           {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={busy}>
+          {notice && <p role="status">{notice}</p>}
+          <button className="primary" disabled={busy || !provider}>
             {busy ? "Please wait…" : signup ? "Create account" : "Sign in"}
             <ArrowUpRight />
           </button>
@@ -127,13 +150,14 @@ export function AccountGate({
               onClick={() => {
                 setSignup(!signup);
                 setError("");
+                setNotice("");
               }}
             >
               {signup ? "Sign in" : "Create account"}
             </button>
           </div>
         </form>
-        <small>Private workspace · Local accounts</small>
+        <small>Private workspace</small>
       </section>
       <figure>
         <canvas ref={preview} aria-label="Afterglow, Cutroom sample artwork" />

@@ -37,6 +37,7 @@ import {
   type Env,
 } from "./accounts";
 import { startBroker } from "./broker";
+import { serialize } from "./catalogue";
 
 const port = Number(process.env.CUTROOM_PORT ?? 4319);
 const api = new Hono<Env>().basePath("/v1");
@@ -142,12 +143,12 @@ api.onError((e, c) => {
 });
 installAccounts(api, { secure: Boolean(publicApi) });
 const owner = (c: Context<Env>) => c.get("account").id;
-function asset(c: Context<Env>, id: string) {
-  const row = uploads.get(id);
+async function asset(c: Context<Env>, id: string) {
+  const row = await uploads.get(id);
   return row?.owner === owner(c) ? row : fail(404, "Media not found.");
 }
-function job(c: Context<Env>, id: string) {
-  const row = jobs.get(id);
+async function job(c: Context<Env>, id: string) {
+  const row = await jobs.get(id);
   return row?.owner === owner(c) ? row : fail(404, "Export not found.");
 }
 const locks = new Set<string>();
@@ -160,15 +161,20 @@ async function exclusive<T>(id: string, run: () => Promise<T>) {
     locks.delete(id);
   }
 }
-api.get("/library", (c) =>
+api.use("*", (c, next) =>
+  ["POST", "DELETE"].includes(c.req.method) ? serialize(next) : next(),
+);
+api.get("/library", async (c) =>
   c.json({
     storage: files.mode,
     concurrency,
     maxExports,
     workspace: c.get("account"),
-    usage: usage(owner(c)),
-    assets: uploads.owned(owner(c)).map(({ remoteId, remoteParts, ...a }) => a),
-    jobs: jobs.owned(owner(c)),
+    usage: await usage(owner(c)),
+    assets: (await uploads.owned(owner(c))).map(
+      ({ remoteId, remoteParts, ...a }) => a,
+    ),
+    jobs: await jobs.owned(owner(c)),
   }),
 );
 api.post("/uploads", async (c) => {
@@ -176,15 +182,16 @@ api.post("/uploads", async (c) => {
   // SQLite distinguishes case even when the underlying filesystem does not.
   a.id = a.id.toLowerCase();
   return exclusive(a.id, async () => {
-    let row = uploads.get(a.id);
+    let row = await uploads.get(a.id);
     if (row && row.owner !== owner(c)) fail(404, "Media not found.");
-    if (jobs.get(a.id)) fail(409, "ID in use.");
+    if (await jobs.get(a.id)) fail(409, "ID in use.");
     if (!row) {
-      const release = reserveUpload(
+      const release = await reserveUpload(
         owner(c),
         a.id,
         a.bytes,
-        uploads.owned(owner(c)).filter((a) => a.state === "uploading").length,
+        (await uploads.owned(owner(c))).filter((a) => a.state === "uploading")
+          .length,
       );
       try {
         row = {
@@ -196,7 +203,7 @@ api.post("/uploads", async (c) => {
           remoteId: await files.initiate(a.id),
           remoteParts: files.mode === "r2" ? [] : undefined,
         };
-        uploads.save(row);
+        await uploads.save(row);
       } finally {
         release();
       }
@@ -208,8 +215,8 @@ api.post("/uploads", async (c) => {
     return c.json({ id: a.id, parts, done, state: row.state });
   });
 });
-function part(c: Context<Env>) {
-  const a = asset(c, c.req.param("id")!),
+async function part(c: Context<Env>) {
+  const a = await asset(c, c.req.param("id")!),
     n = Number(c.req.param("n"));
   if (
     locks.has(a.id) ||
@@ -222,7 +229,7 @@ function part(c: Context<Env>) {
   return { a, n };
 }
 api.post("/uploads/:id/parts/:n", async (c) => {
-  const { a, n } = part(c);
+  const { a, n } = await part(c);
   return c.json({ url: (await files.sign(a, n)) ?? null });
 });
 api.post("/uploads/:id/parts/:n/ack", async (c) => {
@@ -233,17 +240,17 @@ api.post("/uploads/:id/parts/:n/ack", async (c) => {
     })
     .parse(await c.req.json());
   // Re-read after the await so acknowledgements from parallel lanes cannot overwrite one another.
-  const { a, n } = part(c);
+  const { a, n } = await part(c);
   if (!a.remoteId) fail(409, "No remote upload.");
   if (a.remoteParts) {
     a.remoteParts = a.remoteParts.filter((p) => p.number !== n);
     a.remoteParts.push({ ...ack, number: n, bytes: partLength(a.bytes, n) });
-    uploads.save(a);
+    await uploads.save(a);
   }
   return c.body(null, 204);
 });
 api.put("/uploads/:id/parts/:n", async (c) => {
-  const { a, n } = part(c);
+  const { a, n } = await part(c);
   await exclusive(a.id + ":" + n, async () => {
     await files.writePart(a, n, c.req.raw);
   });
@@ -251,12 +258,12 @@ api.put("/uploads/:id/parts/:n", async (c) => {
 });
 api.post("/uploads/:id/complete", (c) =>
   exclusive(c.req.param("id"), async () => {
-    const a = asset(c, c.req.param("id"));
+    const a = await asset(c, c.req.param("id"));
     if (a.state === "uploading") {
       if ([...locks].some((k) => k.startsWith(a.id + ":")))
         fail(409, "Parts still uploading.");
       await files.complete(a);
-      uploads.save({ ...a, remoteParts: undefined, state: "queued" });
+      await uploads.save({ ...a, remoteParts: undefined, state: "queued" });
       schedule();
     }
     return c.json({ id: a.id }, 202);
@@ -264,18 +271,18 @@ api.post("/uploads/:id/complete", (c) =>
 );
 api.delete("/assets/:id", (c) =>
   exclusive(c.req.param("id"), async () => {
-    const a = asset(c, c.req.param("id"));
+    const a = await asset(c, c.req.param("id"));
     if (
       a.state === "processing" ||
       a.state === "queued" ||
       [...locks].some((k) => k.startsWith(a.id + ":")) ||
-      jobs
-        .all()
-        .some((j) => working(j) && j.draft.clips.some((k) => k.asset === a.id))
+      (await jobs.all()).some(
+        (j) => working(j) && j.draft.clips.some((k) => k.asset === a.id),
+      )
     )
       fail(409, "Media is still in use.");
     await files.discard(a);
-    uploads.delete(a.id);
+    await uploads.delete(a.id);
     return c.body(null, 204);
   }),
 );
@@ -283,15 +290,15 @@ api.post("/exports", async (c) => {
   const { id, edit } = z
     .object({ id: z.string().uuid().toLowerCase(), edit: draft })
     .parse(await c.req.json());
-  const existing = jobs.get(id);
+  const existing = await jobs.get(id);
   if (existing) {
     if (existing.owner !== owner(c)) fail(404, "Export not found.");
     if (JSON.stringify(existing.draft) !== JSON.stringify(edit))
       fail(409, "ID already used for another edit.");
     return c.json(existing);
   }
-  if (uploads.get(id) || locks.has(id)) fail(409, "ID in use.");
-  if (outstanding() >= maxExports)
+  if ((await uploads.get(id)) || locks.has(id)) fail(409, "ID in use.");
+  if ((await outstanding()) >= maxExports)
     fail(429, "The render queue is full. Wait for a job to finish.");
   if (
     lengthOf(edit) > MAX_FRAMES ||
@@ -301,7 +308,7 @@ api.post("/exports", async (c) => {
   const ids = new Set<string>();
   let bytes = 0;
   for (const clip of edit.clips) {
-    const a = asset(c, clip.asset);
+    const a = await asset(c, clip.asset);
     if (a.state !== "ready" || !a.meta || locks.has(a.id))
       fail(409, "Wait for this source to finish processing.");
     if (
@@ -315,11 +322,11 @@ api.post("/exports", async (c) => {
   }
   if (bytes > 1_000_000_000)
     fail(422, "Use up to 1 GB of source files per export.");
-  checkExport(
+  await checkExport(
     owner(c),
     id,
     edit.format,
-    jobs.owned(owner(c)).filter(working).length,
+    (await jobs.owned(owner(c))).filter(working).length,
   );
   const item: Job = {
     owner: owner(c),
@@ -329,19 +336,19 @@ api.post("/exports", async (c) => {
     state: "queued",
     progress: 0,
   };
-  jobs.save(item);
+  await jobs.save(item);
   return c.json(item, 202);
 });
-api.post("/exports/:id/cancel", (c) => {
-  cancel(job(c, c.req.param("id")).id);
-  return c.json(job(c, c.req.param("id")));
+api.post("/exports/:id/cancel", async (c) => {
+  await cancel((await job(c, c.req.param("id"))).id);
+  return c.json(await job(c, c.req.param("id")));
 });
-api.get("/exports/:id", (c) => c.json(job(c, c.req.param("id"))));
+api.get("/exports/:id", async (c) => c.json(await job(c, c.req.param("id"))));
 api.delete("/exports/:id", async (c) => {
-  const j = job(c, c.req.param("id"));
+  const j = await job(c, c.req.param("id"));
   if (working(j)) fail(409, "Cancel the export first.");
   await files.eraseResult(j.id, output(j));
-  jobs.delete(j.id);
+  await jobs.delete(j.id);
   return c.body(null, 204);
 });
 async function serveFile(
@@ -387,8 +394,8 @@ async function serveFile(
   ) as ReadableStream;
   return c.body(body, range ? 206 : 200);
 }
-api.get("/assets/:id/:kind", (c) => {
-  const a = asset(c, c.req.param("id"));
+api.get("/assets/:id/:kind", async (c) => {
+  const a = await asset(c, c.req.param("id"));
   if (a.state !== "ready") fail(404, "Source unavailable.");
   return serveFile(
     c,
@@ -396,29 +403,30 @@ api.get("/assets/:id/:kind", (c) => {
     c.req.param("kind") === "thumbnail" ? "thumbnail.jpg" : preview(a),
   );
 });
-api.get("/exports/:id/download", (c) => {
-  const j = job(c, c.req.param("id"));
+api.get("/exports/:id/download", async (c) => {
+  const j = await job(c, c.req.param("id"));
   if (j.state !== "ready") fail(404, "Export unavailable.");
   return serveFile(c, j.id, output(j), true);
 });
 
-async function expire() {
-  for (const a of uploads.all()) {
+async function expireUploads() {
+  for (const a of await uploads.all()) {
     if (a.state === "uploading" && Date.now() - a.created > 86400000) {
       await exclusive(a.id, async () => {
         if (
-          uploads.get(a.id)?.state !== "uploading" ||
+          (await uploads.get(a.id))?.state !== "uploading" ||
           [...locks].some((k) => k.startsWith(a.id + ":"))
         )
           return;
         await files.discard(a);
-        uploads.delete(a.id);
+        await uploads.delete(a.id);
       });
     }
   }
 }
+const expire = () => serialize(expireUploads);
+await recover();
 serve({ fetch: api.fetch, hostname: "127.0.0.1", port }, () => {
-  recover();
   startBroker();
   console.log(
     "Cutroom media service • " + files.mode + " • http://127.0.0.1:" + port,
