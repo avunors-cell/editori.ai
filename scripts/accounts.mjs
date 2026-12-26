@@ -195,6 +195,11 @@ async function protect(a, b, data) {
     await http(b, "/assets/" + id + "/" + kind, null, 404);
   await http(a, "/uploads", { ...meta, id: randomUUID(), bytes: 2000000 }, 413);
   const edit = editFor(id);
+  const prompt = { prompt: "Mute this clip", edit, selected: 0, frame: 0 };
+  await http({}, "/ai/edit", prompt, 401);
+  await http(b, "/ai/edit", prompt, 404);
+  await http(a, "/ai/edit", { ...prompt, selected: 5 }, 422);
+  await http(a, "/ai/edit", prompt, 503);
   await http(a, "/draft", edit, 204);
   await http(b, "/draft", edit, 404);
   assert.equal((await http(b, "/auth/session")).draft, null);
@@ -359,6 +364,7 @@ try {
     "aac",
     f,
   );
+  delete env.GEMINI_API_KEY;
   suite = spawn(process.execPath, ["--import", "tsx", "server/main.ts"], {
     env,
     stdio: ["ignore", "pipe", "inherit"],

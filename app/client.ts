@@ -39,6 +39,7 @@ export function bindWorkspace(id?: string) {
   workspace = id;
 }
 export type Library = {
+  gemini?: boolean;
   workspace?: Account;
   usage?: Usage;
   assets: Asset[];

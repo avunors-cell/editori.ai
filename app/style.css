@@ -332,6 +332,138 @@ progress {
 .tools span svg {
   color: #a9abb4;
 }
+.previewBar {
+  gap: 8px;
+  container-type: inline-size;
+}
+.previewBar > span {
+  margin-right: auto;
+}
+.previewBar > small {
+  margin-right: 8px;
+}
+.geminiTrigger {
+  color: var(--accent);
+  background: #ffb45c12;
+  box-shadow: inset 0 0 0 1px #ffb45c40;
+  padding: 7px 11px;
+}
+.geminiTrigger svg,
+.promptEditor h2 svg {
+  color: var(--accent);
+}
+@container (max-width: 530px) {
+  .previewBar > small {
+    display: none;
+  }
+}
+@container (max-width: 325px) {
+  .previewBar > span {
+    display: none;
+  }
+  .geminiTrigger {
+    margin-left: auto;
+  }
+}
+.promptEditor {
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid #434448;
+  border-radius: 14px;
+  padding: clamp(16px, 4vw, 24px);
+  width: min(540px, 94vw);
+  max-height: 92dvh;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.promptEditor::backdrop {
+  background: #060709c9;
+}
+.promptEditor h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: -0.4px;
+}
+.promptEditor h2 svg {
+  width: 21px;
+  height: 21px;
+}
+.promptEditor .row {
+  margin-bottom: 16px;
+}
+.promptEditor label {
+  color: #c3c5cc;
+  font-size: 12px;
+}
+.promptEditor textarea {
+  display: block;
+  margin: 9px 0 12px;
+  padding: 12px;
+  width: 100%;
+  resize: vertical;
+  min-height: 92px;
+  border: 1px solid #4b4c51;
+  border-radius: 8px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+}
+.promptEditor textarea:focus {
+  outline: 1px solid var(--accent);
+}
+.suggestions,
+.promptActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.suggestions button {
+  background: #26272a;
+  color: #dddfe3;
+  font-size: 12px;
+  padding: 7px 10px;
+  text-align: left;
+}
+.promptEditor p {
+  margin: 14px 0;
+  line-height: 1.6;
+}
+.promptEditor [role="alert"] {
+  color: #ffb1a7;
+}
+.promptEditor .promptQuote {
+  color: #e1e2e5;
+  font-size: 14px;
+  max-height: 4.8em;
+  overflow: auto;
+}
+.proposalInfo {
+  margin: 14px 0 6px;
+  color: var(--accent);
+  font-weight: 700;
+}
+.promptEditor ol {
+  margin: 0;
+  padding-left: 22px;
+  color: #d5d6dc;
+  line-height: 1.8;
+  max-height: 108px;
+  overflow: auto;
+}
+.promptActions {
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+.promptActions .primary {
+  padding: 10px 14px;
+}
+.promptEditor .primary svg {
+  color: inherit;
+}
 .stage {
   margin: 0 24px;
   display: grid;

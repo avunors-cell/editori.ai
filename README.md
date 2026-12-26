@@ -14,6 +14,16 @@ If port 3000 is busy, set `PORT` in the shell before launching both services so 
 
 Choose **Create account** at first launch. A username and password identify one private workspace on this installation. Use the account button in the editor header to view quota use or sign out. Limits are adjustable in `.env.media`. A new account starts with an empty library. See [account setup and migration](ACCOUNTS.md) for access to older media, pilot limits and the [full-minute benchmark](WORKSPACE-BENCHMARK.md).
 
+## Edit with Gemini
+
+Add a clip, choose **Edit with Gemini** above the player and describe a cut. For example, try “Keep the first three seconds, mute the audio and fill a vertical 720p frame.” Use **Preview edit** to review the proposed timeline. **Apply edit** saves it through the usual draft flow. **Undo** restores the previous timeline until another change, a reload or removal of a required source. Export remains a separate step.
+
+Gemini can trim, split, duplicate, remove and reorder clips, change framing, mute audio and set the aspect ratio and resolution. The server sends Google the prompt, numbered clip settings, source durations, media types, audio availability, selection and playhead. It excludes filenames, file contents and workspace identifiers. Avoid sensitive information in prompts. Content-based cuts, captions, effects and generated footage are unsupported.
+
+The server helper in `server/gemini.ts` calls Gemini 3.1 Flash-Lite directly through Google's Gemini API. Set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey) in the media server's ignored `.env.staging` file for staging or `.env.media` for local development. Keep the key out of frontend variables.
+
+Restart the media service after configuration. Run `npm run check:gemini:staging` or `npm run check:gemini` for a live check. Each sends a fixed text prompt to Google and uses API quota. Run `npm run test:gemini` for offline tests. The authenticated `POST /v1/ai/edit` endpoint only proposes edits. Each coordinator allows one pending request per workspace, five per workspace per minute and 30 total per minute. These in-memory counters reset on restart.
+
 ## Pipeline tests and benchmarks
 
 Run `npm run test:pipeline` to exercise the uploader, media service and native renderer with generated files in an isolated temporary library. Run `npm run benchmark` to time six verified exports and replace `benchmark-results.json`. See the [single-job report](BENCHMARK.md) and [concurrent rendering measurements](CAPACITY.md).
@@ -39,7 +49,7 @@ Use `npm run benchmark:concurrent` for disk or `npm run benchmark:r2` for Minifl
 - MP4/MOV, H.264 SDR with square pixels, up to 1080p60, 5 minutes and 500 MB per file. Convert HEVC or HDR phone video before import.
 - JPEG, PNG or static WebP up to 25 MB and 24 MP. The output canvas is opaque. Use a flat source for predictable results with transparent assets.
 - Up to 20 clips, 60 seconds, 30 fps and 1 GB of distinct original inputs per export. A new photo starts at 5 seconds. A new clip consumes up to the remaining duration.
-- One saved timeline per account and storage mode. No hosted identity provider, password recovery service, billing, model inference or hosted rendering is included. Keep both local ports private and use trusted media.nd browser origin. One local library per storage mode. No multi-user access controls, billing, model inference, hosted job queue or cloud rendering yet. Do not expose these local ports to other users. Use trusted source media.
+- One saved timeline per account and storage mode. Manual editing and rendering work without a Gemini key. Keep both local ports private and use trusted source media.
 - Remotion Player uses lightweight previews. FFmpeg reads the originals. Colour, audio timing and closely spaced variable-rate frames may differ between proxy and export. Confirm quality before production.
 
 ## Storage and recovery

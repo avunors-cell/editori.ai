@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { serve } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
+import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import {
@@ -38,6 +39,7 @@ import {
 } from "./accounts";
 import { startBroker } from "./broker";
 import { serialize } from "./catalogue";
+import { editRequest, proposeEdit } from "./ai-edit";
 
 const port = Number(process.env.CUTROOM_PORT ?? 4319);
 const api = new Hono<Env>().basePath("/v1");
@@ -161,12 +163,20 @@ async function exclusive<T>(id: string, run: () => Promise<T>) {
     locks.delete(id);
   }
 }
+// This read-only proposal must not block unrelated saves and exports during inference.
+api.post("/ai/edit", bodyLimit({ maxSize: 16384 }), async (c) => {
+  const request = editRequest.parse(await c.req.json());
+  const id = owner(c);
+  const assets = await uploads.owned(id);
+  return c.json(await proposeEdit(id, request, assets, c.req.raw.signal));
+});
 api.use("*", (c, next) =>
   ["POST", "DELETE"].includes(c.req.method) ? serialize(next) : next(),
 );
 api.get("/library", async (c) =>
   c.json({
     storage: files.mode,
+    gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
     concurrency,
     maxExports,
     workspace: c.get("account"),

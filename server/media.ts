@@ -52,6 +52,7 @@ function execute(
   return new Promise<string>((resolve, reject) => {
     const p = spawn(bin, command, {
       windowsHide: true,
+      env: { ...process.env, GEMINI_API_KEY: undefined },
       signal,
       timeout: probe ? 20000 : 600000,
       killSignal: "SIGKILL",

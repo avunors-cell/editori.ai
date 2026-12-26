@@ -27,7 +27,9 @@ import {
   Layers,
   Clock3,
   Copy,
+  Undo2,
 } from "lucide-react";
+import { PromptEditor } from "./prompt-editor";
 import { AccountGate, AccountMenu } from "./account";
 import {
   api,
@@ -83,6 +85,12 @@ function Studio({ account }: { account: Account }) {
   });
   const [online, setOnline] = useState<boolean>();
   const [edit, setEdit] = useState<Draft>(initial);
+  const [undo, setUndo] = useState<{
+    before: Draft;
+    after: Draft;
+    selected: number;
+    frame: number;
+  }>();
   const [selected, pick] = useState(0),
     [frame, setFrame] = useState(0),
     [playing, setPlaying] = useState(false);
@@ -247,6 +255,13 @@ function Studio({ account }: { account: Account }) {
   }, [total]);
   function seek(n: number) {
     player.current?.seekTo(Math.max(0, Math.min(n, total - 1)));
+  }
+  function replaceTimeline(next: Draft, index: number, position: number) {
+    player.current?.pause();
+    setEdit(next);
+    pick(index);
+    if (lengthOf(next) === total) seek(position);
+    else pendingSeek.current = position;
   }
   function select(i: number) {
     pick(i);
@@ -673,7 +688,7 @@ function Studio({ account }: { account: Account }) {
         </div>
       </aside>
       <section className="preview">
-        <div className="strip">
+        <div className="strip previewBar">
           <span>
             <Clapperboard />
             Preview
@@ -681,6 +696,33 @@ function Studio({ account }: { account: Account }) {
           <small>
             {canvas.width} × {canvas.height} &nbsp; / &nbsp; 30 fps
           </small>
+          {undo?.after === edit &&
+            undo.before.clips.every((c) =>
+              assets.some((a) => a.id === c.asset && a.state === "ready"),
+            ) && (
+              <button
+                title="Undo Gemini edit"
+                aria-label="Undo Gemini edit"
+                onClick={() => {
+                  replaceTimeline(undo.before, undo.selected, undo.frame);
+                  setUndo(undefined);
+                }}
+              >
+                <Undo2 /> Undo
+              </button>
+            )}
+          <PromptEditor
+            edit={edit}
+            assets={assets}
+            selected={selected}
+            frame={at}
+            enabled={!!online && !!library.gemini}
+            pause={() => player.current?.pause()}
+            apply={(next) => {
+              setUndo({ before: edit, after: next, selected, frame: at });
+              replaceTimeline(next, 0, 0);
+            }}
+          />
         </div>
         <div className="stage">
           {total ? (
