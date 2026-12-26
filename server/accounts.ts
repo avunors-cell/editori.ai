@@ -18,7 +18,12 @@ import {
   serialize,
   supabaseSettings,
 } from "./catalogue";
-import { draft, MAX_FRAMES, lengthOf } from "../shared/contracts";
+import {
+  draft,
+  MAX_FRAMES,
+  lengthOf,
+  onboardingAnswer,
+} from "../shared/contracts";
 
 export type Account = { id: string; name: string };
 export type Env = { Variables: { account: Account } };
@@ -348,14 +353,26 @@ export function installAccounts(
     const { migrateDraft, consentFor } = await import("./projects");
     await migrateDraft(account.id);
     const saved = await db.get(
-      "SELECT draft FROM accounts WHERE id=?",
+      "SELECT draft, onboarding_use FROM accounts WHERE id=?",
       account.id,
     );
     return c.json({
       ...account,
       draft: saved?.draft ? JSON.parse(String(saved.draft)) : null,
       googleConsent: Boolean(await consentFor(account.id)),
+      onboardingComplete: Boolean(saved?.onboarding_use),
     });
+  });
+  api.post("/auth/onboarding", async (c) => {
+    const { answer } = z
+      .strictObject({ answer: onboardingAnswer })
+      .parse(await c.req.json());
+    await db.run(
+      "UPDATE accounts SET onboarding_use=? WHERE id=? AND onboarding_use IS NULL",
+      answer,
+      c.get("account").id,
+    );
+    return c.body(null, 204);
   });
   api.post("/auth/consent", async (c) => {
     const { recordConsent } = await import("./projects");
@@ -392,7 +409,8 @@ export function installAccounts(
       JSON.stringify(value),
       owner,
     );
-    const { listProjects, getProject, saveProject } = await import("./projects");
+    const { listProjects, getProject, saveProject } =
+      await import("./projects");
     const summaries = await listProjects(owner);
     const latest = summaries.find((project) => project.mode === "video");
     if (latest) {

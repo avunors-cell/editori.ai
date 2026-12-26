@@ -1,5 +1,19 @@
 import { z } from "zod";
 
+export const onboardingOptions = [
+  ["social", "Social media"],
+  ["client", "Client work"],
+  ["business", "My business or team"],
+  ["education", "School or teaching"],
+  ["personal", "Personal projects"],
+  ["other", "Something else"],
+] as const;
+
+export const onboardingAnswer = z.enum([
+  ...onboardingOptions.map(([value]) => value),
+  "skipped",
+]);
+
 export const FPS = 30;
 export const MAX_FRAMES = 60 * FPS;
 export const PART = 8 * 1024 * 1024;

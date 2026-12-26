@@ -33,38 +33,23 @@ CREATE TABLE IF NOT EXISTS projects(
 CREATE INDEX IF NOT EXISTS project_owner ON projects(owner, updated DESC);
 `);
 if (managed) {
-  await db.run(`CREATE TABLE IF NOT EXISTS projects(
-    id text primary key,
-    owner text not null references accounts(id) on delete restrict,
-    name text not null,
-    mode text not null check (mode in ('video','photo')),
-    body text not null,
-    created bigint not null,
-    updated bigint not null
-  )`);
+  // The production role has data access only. Apply the Supabase migrations first.
+  await db.run("SELECT id FROM projects LIMIT 0");
   await db.run(
-    "CREATE INDEX IF NOT EXISTS project_owner ON projects(owner, updated DESC)",
+    "SELECT migrated_draft, google_consent, onboarding_use FROM accounts LIMIT 0",
   );
+} else {
+  const accountColumns = sqlite!.prepare("PRAGMA table_info(accounts)").all();
+  const addColumn = async (name: string, type: string) => {
+    if (!accountColumns.some((column) => column.name === name))
+      await db.run("ALTER TABLE accounts ADD COLUMN " + name + " " + type);
+  };
+  await addColumn("migrated_draft", "INTEGER DEFAULT 0");
+  await addColumn("google_consent", "INTEGER");
+  await addColumn("onboarding_use", "TEXT");
 }
 
-const accountColumns = managed
-  ? await db.query(
-      "SELECT column_name FROM information_schema.columns WHERE table_schema='editori_runtime' AND table_name='accounts'",
-    )
-  : sqlite!.prepare("PRAGMA table_info(accounts)").all();
-const hasColumn = (name: string) =>
-  accountColumns.some((row) =>
-    managed ? row.column_name === name : row.name === name,
-  );
-if (!hasColumn("migrated_draft"))
-  await db.run("ALTER TABLE accounts ADD COLUMN migrated_draft INTEGER DEFAULT 0");
-if (!hasColumn("google_consent"))
-  await db.run("ALTER TABLE accounts ADD COLUMN google_consent INTEGER");
-
-function fail(
-  status: 400 | 403 | 404 | 409 | 422,
-  message: string,
-): never {
+function fail(status: 400 | 403 | 404 | 409 | 422, message: string): never {
   throw new HTTPException(status, { message });
 }
 
@@ -225,16 +210,19 @@ export const saveInput = z.strictObject({
     draft.extend({ clips: z.array(draft.shape.clips.element).max(20) }),
     photoEdit,
   ]),
-  chat: z.array(
-    z.strictObject({
-      id: z.string().uuid(),
-      role: z.enum(["user", "assistant"]),
-      text: z.string().trim().min(1).max(1200),
-      created: z.number().int().nonnegative(),
-      status: z.enum(["pending", "ready", "failed"]).optional(),
-      requestId: z.string().uuid().optional(),
-    }),
-  ).max(40).optional(),
+  chat: z
+    .array(
+      z.strictObject({
+        id: z.string().uuid(),
+        role: z.enum(["user", "assistant"]),
+        text: z.string().trim().min(1).max(1200),
+        created: z.number().int().nonnegative(),
+        status: z.enum(["pending", "ready", "failed"]).optional(),
+        requestId: z.string().uuid().optional(),
+      }),
+    )
+    .max(40)
+    .optional(),
   media: z.array(z.string().uuid()).max(40).optional(),
   pendingUpload: z
     .strictObject({
@@ -269,7 +257,10 @@ export async function updateProject(
         fail(404, "Media not found.");
   } else {
     const photo = input.edit as PhotoEdit;
-    if (!owned.has(photo.original) && photo.original !== project.pendingUpload?.id)
+    if (
+      !owned.has(photo.original) &&
+      photo.original !== project.pendingUpload?.id
+    )
       fail(404, "Media not found.");
   }
   const next: Project = {

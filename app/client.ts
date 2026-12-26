@@ -23,6 +23,7 @@ export type Account = {
   name: string;
   draft?: import("../shared/contracts").Draft | null;
   googleConsent?: boolean;
+  onboardingComplete?: boolean;
 };
 export type Usage = {
   bytes: number;

@@ -140,6 +140,13 @@ try {
 
   const a = await account("alpha");
   const b = await account("beta");
+  assert.equal((await http(a, "/auth/session")).onboardingComplete, false);
+  await http(a, "/auth/onboarding", { answer: "invalid" }, 422);
+  await http(a, "/auth/onboarding", { answer: "social" }, 204);
+  assert.equal((await http(a, "/auth/session")).onboardingComplete, true);
+  assert.equal((await http(b, "/auth/session")).onboardingComplete, false);
+  await http(b, "/auth/onboarding", { answer: "skipped" }, 204);
+  assert.equal((await http(b, "/auth/session")).onboardingComplete, true);
   const photo = await upload(a, photoPath, "portrait.png");
   const video = await upload(a, videoPath, "clip.mp4");
 

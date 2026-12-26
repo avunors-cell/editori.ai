@@ -1298,6 +1298,34 @@ input[type="range"] {
 .projectCard small {
   color: var(--muted);
 }
+.onboardingQuestion {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 18px;
+  margin-bottom: 30px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.onboardingQuestion label {
+  font-size: 16px;
+  font-weight: 750;
+}
+.onboardingQuestion select {
+  min-width: min(240px, 100%);
+  max-width: 100%;
+  padding: 8px 12px;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  font: inherit;
+}
+.onboardingActions {
+  display: flex;
+  gap: 8px;
+}
 .projectHead {
   margin: 42px 0 16px;
 }

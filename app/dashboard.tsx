@@ -4,13 +4,11 @@ import { useEffect, useState } from "react";
 import { Clapperboard, Image as ImageIcon, Plus } from "lucide-react";
 import { AccountGate, AccountMenu } from "./account";
 import { api, request, readable, type Account, type Library } from "./client";
-import type { ProjectSummary } from "../shared/contracts";
+import { onboardingOptions, type ProjectSummary } from "../shared/contracts";
 
 export default function DashboardPage() {
   return (
-    <AccountGate>
-      {(account) => <Dashboard account={account} />}
-    </AccountGate>
+    <AccountGate>{(account) => <Dashboard account={account} />}</AccountGate>
   );
 }
 
@@ -57,18 +55,25 @@ function Dashboard({ account }: { account: Account }) {
         />
       </header>
       <section className="dashBody">
+        {!account.onboardingComplete && <OnboardingQuestion />}
         <h1>What do you want to edit?</h1>
-        <p>Choose a workspace, then upload media and describe the first edit.</p>
+        <p>
+          Choose a workspace, then upload media and describe the first edit.
+        </p>
         <div className="modeCards">
           <a className="modeCard" href="/start?mode=video">
             <Clapperboard />
             <b>Edit video</b>
-            <span>Cut, caption and reframe a timeline with the AI beside it.</span>
+            <span>
+              Cut, caption and reframe a timeline with the AI beside it.
+            </span>
           </a>
           <a className="modeCard" href="/start?mode=photo">
             <ImageIcon />
             <b>Edit photo</b>
-            <span>Crop, resize and retouch a still, then compare before applying.</span>
+            <span>
+              Crop, resize and retouch a still, then compare before applying.
+            </span>
           </a>
         </div>
         {error && <p role="alert">{error}</p>}
@@ -80,7 +85,10 @@ function Dashboard({ account }: { account: Account }) {
           <div className="emptyBin">
             <Plus />
             <h3>No projects yet</h3>
-            <p>Start with Edit video or Edit photo. Each project keeps its own media, edit and chat.</p>
+            <p>
+              Start with Edit video or Edit photo. Each project keeps its own
+              media, edit and chat.
+            </p>
           </div>
         )}
         <div className="projectGrid">
@@ -93,7 +101,10 @@ function Dashboard({ account }: { account: Account }) {
               }
             >
               {project.thumbnail ? (
-                <img src={api + "/assets/" + project.thumbnail + "/thumbnail"} alt="" />
+                <img
+                  src={api + "/assets/" + project.thumbnail + "/thumbnail"}
+                  alt=""
+                />
               ) : null}
               <b>{project.name}</b>
               <small>
@@ -105,5 +116,66 @@ function Dashboard({ account }: { account: Account }) {
         </div>
       </section>
     </main>
+  );
+}
+
+function OnboardingQuestion() {
+  const [complete, setComplete] = useState(false);
+  const [answer, setAnswer] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save(value: string) {
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await request("/auth/onboarding", { answer: value });
+      setComplete(true);
+    } catch (error) {
+      setError(readable(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (complete) return null;
+  return (
+    <form
+      className="onboardingQuestion"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (answer) void save(answer);
+      }}
+    >
+      <label htmlFor="onboarding-use">What do you usually create?</label>
+      <p>Optional. Your answer helps us understand how you use Editori.</p>
+      <select
+        id="onboarding-use"
+        value={answer}
+        onChange={(e) => setAnswer(e.target.value)}
+        disabled={saving}
+      >
+        <option value="">Choose one</option>
+        {onboardingOptions.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+      <div className="onboardingActions">
+        <button type="submit" className="accent" disabled={!answer || saving}>
+          Save answer
+        </button>
+        <button
+          type="button"
+          onClick={() => void save("skipped")}
+          disabled={saving}
+        >
+          Skip
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </form>
   );
 }
