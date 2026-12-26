@@ -1,6 +1,6 @@
 # Accounts and workspace ownership
 
-Open the editor and choose **Create account**. Usernames are case-insensitive, 3–32 characters and allow letters, numbers, underscores and hyphens. Passwords must be 12–256 characters. The header account menu shows usage and signs out. The draft is saved to the media service after a short delay and again on sign-out. Concurrent edits to the same draft use the last saved version.
+Open the editor and choose **Create account**. On staging, use an email address, confirm it through Supabase Auth, then sign in. Local development uses case-insensitive usernames of 3–32 letters, digits, underscores or hyphens. The header account menu shows usage and signs out. The draft is saved to the media service after a short delay and again on sign-out. Concurrent edits to the same draft use the last saved version.
 
 Each account owns one personal workspace. The service checks ownership for uploads, resumable parts, media, thumbnails, previews, draft references, job creation, status, cancellation, download and deletion. Worker credentials are separate. The broker issues workers access only to the sources in the current job. Already issued signed object links remain usable until they expire.
 
@@ -20,7 +20,13 @@ Media created before the account migration is private and unassigned. The first 
 
 Values must be positive integers. Restart the service to apply changes. Storage counts original files only. Plan additional disk or R2 space for proxies, thumbnails, working files and exports. A full upload session expires after 24 hours if incomplete. Job admission reserves a unit for the UTC calendar month of submission. Completing it settles the unit. Failure or cancellation releases it. Duplicate submissions with the same job ID do not double-charge. Deleting a completed export does not refund that unit. Both video resolutions remain available. These are configurable pilot limits, with no payments or automatic upgrades.
 
-## Operational scope
+## Staging catalogue
+
+The managed renderer reads `.env.staging` and the server-only settings in `.env.supabase.runtime` through `npm run staging:media`. Use the Supabase session-mode database connection with certificate verification and the restricted runtime role. Keep one coordinator per database. Supabase Auth verifies credentials. The app keeps its opaque session cookie and checks that the matching provider session is still active. Configure the staging site URL and email delivery in Supabase Auth for user self-registration.
+
+The staging migration copies account records and drafts, media and export metadata, and the usage ledger. Existing media objects retain their R2 keys. Previous SQLite login sessions and password verifiers stay in the backup. Imported usernames have no verified email mapping and remain archived until an operator verifies ownership.
+
+## Local catalogue
 
 Accounts, salted scrypt verifiers, hashed session identifiers, drafts and usage are stored in the local SQLite catalogue, separately for disk and R2. The HttpOnly, SameSite=Strict cookie lasts seven days. Sign-out invalidates the session on the server. Browser sessions are shared by tabs on the same hostname. The API checks a workspace header on editor requests to avoid applying a stale tab's commands to a new account. Sign-in and registration are throttled together on this loopback installation. Use the same hostname for the editor and media service.
 

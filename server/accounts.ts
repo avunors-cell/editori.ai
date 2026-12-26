@@ -325,11 +325,10 @@ export function installAccounts(
     const value = getCookie(c, cookie);
     if (!value || !/^[a-f0-9]{64}$/.test(value)) return deny();
     const user = await db.get(
-      "SELECT a.id,a.name FROM accounts a JOIN sessions s ON a.id=s.owner" +
+      "SELECT a.id,a.name FROM accounts a JOIN sessions s ON a.id=s.owner WHERE s.token=? AND s.expires>?" +
         (managed
-          ? " JOIN auth.sessions provider ON provider.id=s.auth_session AND provider.user_id=a.auth_user_id AND (provider.not_after IS NULL OR provider.not_after>now())"
-          : "") +
-        " WHERE s.token=? AND s.expires>?",
+          ? " AND editori_runtime.provider_session_active(s.auth_session,a.auth_user_id)"
+          : ""),
       hash(value),
       Date.now(),
     );
