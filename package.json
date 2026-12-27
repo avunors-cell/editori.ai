@@ -25,7 +25,8 @@
     "test:r2:live": "node --env-file-if-exists=.env.media --import tsx scripts/pipeline.mjs --r2-live",
     "benchmark:r2": "node --import tsx scripts/pipeline.mjs --r2-local --concurrent",
     "benchmark:r2:live": "node --env-file-if-exists=.env.media --import tsx scripts/pipeline.mjs --r2-live --concurrent",
-    "dev": "concurrently -k -n media,web \"npm run media\" \"npm run web\"",
+    "dev": "concurrently -k -n media,web \"npm run media:dev\" \"npm run web\"",
+    "media:dev": "node --env-file-if-exists=.env.media --import tsx --input-type=module -e \"process.env.NODE_ENV = 'development'; await import('./server/main.ts')\"",
     "media": "node --env-file-if-exists=.env.media --import tsx server/main.ts",
     "staging:media": "node --env-file=.env.staging --env-file-if-exists=.env.supabase.runtime --import tsx server/main.ts",
     "format": "prettier --write app server shared",
@@ -36,6 +37,8 @@
   "dependencies": {
     "@aws-sdk/client-s3": "3.1197.0",
     "@aws-sdk/s3-request-presigner": "3.1197.0",
+    "@clerk/backend": "3.41.0",
+    "@clerk/nextjs": "7.15.3",
     "@fontsource-variable/jetbrains-mono": "6.0.0",
     "@fontsource-variable/manrope": "6.0.0",
     "@hono/node-server": "2.2.0",

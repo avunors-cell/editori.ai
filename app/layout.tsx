@@ -1,6 +1,8 @@
 import "@fontsource-variable/manrope";
 import "@fontsource-variable/jetbrains-mono";
 import "./style.css";
+import { ClerkProvider } from "@clerk/nextjs";
+import { clerkPublishableKey } from "./clerk-config";
 import { apiOrigin } from "./origin";
 export const metadata = {
   title: "Editori — Video workspace",
@@ -15,6 +17,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <main className="accountLoading">
             Editori staging · Media service setup is in progress.
           </main>
+        ) : clerkPublishableKey ? (
+          <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up">
+            {children}
+          </ClerkProvider>
         ) : (
           children
         )}

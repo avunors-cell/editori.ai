@@ -62,6 +62,7 @@ import {
   undoPhoto,
 } from "./photo-edit";
 import { beginStart, refreshStart, retryStart } from "./start-edit";
+import { prepareClerkAccounts } from "./clerk-accounts";
 import { randomUUID } from "node:crypto";
 
 const port = Number(process.env.EDITORI_PORT ?? 4319);
@@ -169,7 +170,8 @@ api.onError((e, c) => {
     500,
   );
 });
-installAccounts(api, { secure: Boolean(publicApi) });
+await prepareClerkAccounts();
+installAccounts(api, { secure: Boolean(publicApi), origins: allowed });
 const owner = (c: Context<Env>) => c.get("account").id;
 async function asset(c: Context<Env>, id: string) {
   const row = await uploads.get(id);

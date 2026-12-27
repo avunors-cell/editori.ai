@@ -1,8 +1,17 @@
 # Accounts and workspace ownership
 
-Open the editor and choose **Create account**. On staging, use an email address, confirm it through Supabase Auth, then sign in. Local development uses case-insensitive usernames of 3–32 letters, digits, underscores or hyphens. The header account menu shows usage and signs out. The draft is saved to the media service after a short delay and again on sign-out. Concurrent edits to the same draft use the last saved version.
+Open the editor and choose **Create account**. On staging, use an email address, confirm it through Supabase Auth, then sign in. Local development without Clerk uses case-insensitive usernames of 3–32 letters, digits, underscores or hyphens. The header account menu shows usage and signs out. The draft is saved to the media service after a short delay and again on sign-out. Concurrent edits to the same draft use the last saved version.
 
 Each account owns one personal workspace and any number of named photo or video projects. The service checks ownership for uploads, resumable parts, media, thumbnails, previews, project media, draft references, job creation, status, cancellation, download and deletion. Media referenced by a saved project cannot be deleted until those projects no longer use it. Worker credentials are separate. The broker issues workers access only to the sources in the current job. Already issued signed object links remain usable until they expire.
+
+## Clerk sign-in for local development
+
+1. Select **Editori → Development → API keys** in the [Clerk Dashboard](https://dashboard.clerk.com/).
+2. In the repository's ignored `.env.local` file, set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` to the development publishable key and `CLERK_SECRET_KEY` to the development secret key.
+3. In the repository's ignored `.env.media` file, set `EDITORI_AUTH_PROVIDER=clerk` and the same `CLERK_SECRET_KEY`.
+4. Restart with `npm run dev` and use the Clerk **Sign in** or **Sign up** screen. Clerk is enabled for local development with test keys. Hosted staging uses Supabase Auth.
+
+Editori stores projects, media, onboarding answers, and usage under its own workspace ID. To link an existing local workspace, verify the owner and use Clerk's Backend API to set the user's **External ID** to the existing local workspace ID in SQLite. The first Clerk sign-in associates that identity with the workspace.
 
 ## Existing library
 

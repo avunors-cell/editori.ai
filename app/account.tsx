@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { RedirectToSignIn, useAuth, useClerk } from "@clerk/nextjs";
+import { clerkPublishableKey } from "./clerk-config";
 import { ArrowUpRight, LogOut, UserRound, X } from "lucide-react";
 import { paint } from "./afterglow";
 import {
@@ -10,11 +12,64 @@ import {
   type Usage,
 } from "./client";
 
-export function AccountGate({
-  children,
-}: {
-  children: (a: Account) => React.ReactNode;
-}) {
+type GateProps = { children: (account: Account) => React.ReactNode };
+
+export function AccountGate(props: GateProps) {
+  return clerkPublishableKey ? (
+    <ClerkGate {...props} />
+  ) : (
+    <LegacyGate {...props} />
+  );
+}
+
+function ClerkGate({ children }: GateProps) {
+  const { isLoaded, isSignedIn, sessionId } = useAuth();
+  if (!isLoaded)
+    return <main className="accountLoading">Opening Editori…</main>;
+  if (!isSignedIn) return <RedirectToSignIn />;
+  return <ClerkWorkspace key={sessionId}>{children}</ClerkWorkspace>;
+}
+
+function ClerkWorkspace({ children }: GateProps) {
+  const [account, setAccount] = useState<Account>();
+  const [error, setError] = useState("");
+  const { signOut } = useClerk();
+  useEffect(() => {
+    const controller = new AbortController();
+    bindWorkspace();
+    request<Account>("/auth/session", undefined, "GET", controller.signal)
+      .then((value) => {
+        if (controller.signal.aborted) return;
+        bindWorkspace(value.id);
+        setAccount(value);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setError(readable(error));
+      });
+    return () => {
+      controller.abort();
+      bindWorkspace();
+    };
+  }, []);
+  if (account) return children(account);
+  return (
+    <main className="accountLoading">
+      {error ? (
+        <div>
+          <p role="alert">{error}</p>
+          <button onClick={() => window.location.reload()}>Try again</button>
+          <button onClick={() => void signOut({ redirectUrl: "/sign-in" })}>
+            Sign out
+          </button>
+        </div>
+      ) : (
+        "Opening Editori…"
+      )}
+    </main>
+  );
+}
+
+function LegacyGate({ children }: GateProps) {
   const [user, setUser] = useState<Account | null>();
   const [error, setError] = useState("");
   const [signup, setSignup] = useState(false);
@@ -168,15 +223,31 @@ export function AccountGate({
     </main>
   );
 }
-export function AccountMenu({
-  account,
-  usage,
-  signOut,
-}: {
+type AccountMenuProps = {
   account: Account;
   usage?: Usage;
   signOut: () => Promise<void>;
-}) {
+};
+
+export function AccountMenu(props: AccountMenuProps) {
+  return clerkPublishableKey ? (
+    <ClerkAccountMenu {...props} />
+  ) : (
+    <WorkspaceMenu {...props} />
+  );
+}
+
+function ClerkAccountMenu(props: AccountMenuProps) {
+  const { signOut } = useClerk();
+  return (
+    <WorkspaceMenu
+      {...props}
+      signOut={() => signOut({ redirectUrl: "/sign-in" })}
+    />
+  );
+}
+
+function WorkspaceMenu({ account, usage, signOut }: AccountMenuProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);

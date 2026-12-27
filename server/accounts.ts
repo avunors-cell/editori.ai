@@ -9,6 +9,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
+import { clerkAccount, clerkEnabled } from "./clerk-accounts";
 import { createClient } from "@supabase/supabase-js";
 import {
   db,
@@ -270,13 +271,17 @@ async function localCredentials(
 }
 export function installAccounts(
   api: Hono<Env>,
-  { secure }: { secure: boolean },
+  { secure, origins }: { secure: boolean; origins: string[] },
 ) {
   api.get("/auth/config", (c) =>
-    c.json({ provider: managed ? "supabase" : "local" }),
+    c.json({
+      provider: clerkEnabled ? "clerk" : managed ? "supabase" : "local",
+    }),
   );
   for (const action of ["register", "login"] as const)
     api.post("/auth/" + action, async (c) => {
+      if (clerkEnabled)
+        throw new HTTPException(404, { message: "Sign in with Clerk." });
       const { name, password } = (
         managed ? emailCredentials : credentials
       ).parse(await c.req.json());
@@ -333,15 +338,22 @@ export function installAccounts(
     });
   api.use("*", async (c, next) => {
     const value = sessionValue(c);
-    if (!value || !/^[a-f0-9]{64}$/.test(value)) return deny();
-    const user = await db.get(
-      "SELECT a.id,a.name FROM accounts a JOIN sessions s ON a.id=s.owner WHERE s.token=? AND s.expires>?" +
-        (managed
-          ? " AND editori_runtime.provider_session_active(s.auth_session,a.auth_user_id)"
-          : ""),
-      hash(value),
-      Date.now(),
-    );
+    if (!clerkEnabled && (!value || !/^[a-f0-9]{64}$/.test(value)))
+      return deny();
+    const user = clerkEnabled
+      ? await clerkAccount(
+          c.req.header("Authorization"),
+          origins,
+          c.req.method === "GET" && c.req.path === "/v1/auth/session",
+        )
+      : await db.get(
+          "SELECT a.id,a.name FROM accounts a JOIN sessions s ON a.id=s.owner WHERE s.token=? AND s.expires>?" +
+            (managed
+              ? " AND editori_runtime.provider_session_active(s.auth_session,a.auth_user_id)"
+              : ""),
+          hash(value!),
+          Date.now(),
+        );
     if (!user) return deny();
     const expected = c.req.header("X-Workspace");
     if (expected && user.id !== expected) return deny();
@@ -380,6 +392,8 @@ export function installAccounts(
     return c.json({ googleConsent: true });
   });
   api.post("/auth/logout", async (c) => {
+    if (clerkEnabled)
+      throw new HTTPException(404, { message: "Sign out with Clerk." });
     await db.run("DELETE FROM sessions WHERE token=?", sessionHash(c));
     deleteCookie(c, cookie, { path: "/v1", secure });
     if (getCookie(c, legacyCookie))

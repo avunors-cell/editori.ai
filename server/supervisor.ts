@@ -77,6 +77,7 @@ export async function scale(url: string, token: string) {
               R2_SECRET_ACCESS_KEY: undefined,
               R2_ACCESS_KEY_ID: undefined,
               GEMINI_API_KEY: undefined,
+              CLERK_SECRET_KEY: undefined,
               EDITORI_DATABASE_URL: undefined,
               EDITORI_PROXY_TOKEN: undefined,
             },

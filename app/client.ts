@@ -6,6 +6,7 @@ import {
   type Part,
 } from "../shared/contracts";
 import { apiOrigin } from "./origin";
+import { clerkPublishableKey } from "./clerk-config";
 
 const port =
   typeof window === "undefined"
@@ -15,9 +16,11 @@ const host =
   typeof window !== "undefined" && window.location.hostname === "localhost"
     ? "localhost"
     : "127.0.0.1";
-export const api = apiOrigin
-  ? new URL("/v1", apiOrigin).href
-  : "http://" + host + ":" + port + "/v1";
+export const api = clerkPublishableKey
+  ? "/v1"
+  : apiOrigin
+    ? new URL("/v1", apiOrigin).href
+    : "http://" + host + ":" + port + "/v1";
 export type Account = {
   id: string;
   name: string;
