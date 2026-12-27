@@ -43,7 +43,6 @@
     "@fontsource-variable/manrope": "6.0.0",
     "@hono/node-server": "2.2.0",
     "@remotion/player": "4.0.551",
-    "@supabase/supabase-js": "2.121.0",
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

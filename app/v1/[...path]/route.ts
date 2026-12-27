@@ -28,6 +28,8 @@ async function forward(
   const headers = new Headers({ "Cache-Control": "private, no-store" });
   const fail = (status: number, error: string) =>
     Response.json({ error }, { status, headers });
+  if (!clerkPublishableKey)
+    return fail(503, "Clerk sign-in is not configured.");
   if (!origin || !upstream || (!local && (!token || token.length < 32)))
     return fail(503, "The staging media service is not configured.");
   if (
@@ -60,16 +62,11 @@ async function forward(
     const value = request.headers.get(name);
     if (value) outbound.set(name, value);
   }
-  if (clerkPublishableKey && path.join("/") !== "auth/config") {
+  if (path.join("/") !== "auth/config") {
     const { userId, getToken } = await auth();
     const sessionToken = userId ? await getToken() : null;
     if (!sessionToken) return fail(401, "Sign in to your workspace.");
     outbound.set("Authorization", "Bearer " + sessionToken);
-  } else if (!clerkPublishableKey) {
-    const session =
-      request.cookies.get("editori_sid") ?? request.cookies.get("cutroom_sid");
-    if (session && /^[a-f0-9]{64}$/.test(session.value))
-      outbound.set("Cookie", session.name + "=" + session.value);
   }
 
   try {
@@ -120,8 +117,6 @@ async function forward(
       const value = response.headers.get(name);
       if (value) headers.set(name, value);
     }
-    for (const cookie of response.headers.getSetCookie())
-      headers.append("Set-Cookie", cookie);
     return new Response(request.method === "HEAD" ? null : response.body, {
       status: response.status,
       headers,

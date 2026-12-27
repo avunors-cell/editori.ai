@@ -10,15 +10,7 @@ import { HTTPException } from "hono/http-exception";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { clerkAccount, clerkEnabled } from "./clerk-accounts";
-import { createClient } from "@supabase/supabase-js";
-import {
-  db,
-  sqlite,
-  managed,
-  json,
-  serialize,
-  supabaseSettings,
-} from "./catalogue";
+import { db, sqlite, json, serialize } from "./catalogue";
 import {
   draft,
   MAX_FRAMES,
@@ -161,89 +153,6 @@ let busy = 0;
 function deny() {
   throw new HTTPException(401, { message: "Sign in to your workspace." });
 }
-const emailCredentials = z
-  .object({
-    name: z
-      .string()
-      .trim()
-      .toLowerCase()
-      .max(254)
-      .email("Enter a valid email address."),
-    password: z.string().min(12, "Use at least 12 characters.").max(72),
-  })
-  .strict();
-function authClient() {
-  return createClient(supabaseSettings!.url, supabaseSettings!.key, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
-    },
-    global: {
-      fetch: (url, init) =>
-        fetch(url, { ...init, signal: AbortSignal.timeout(12000) }),
-    },
-  }).auth;
-}
-async function managedCredentials(
-  action: "register" | "login",
-  email: string,
-  password: string,
-) {
-  const auth = authClient();
-  if (action === "register") {
-    const { error } = await auth.signUp({
-      email,
-      password,
-      options: { emailRedirectTo: process.env.EDITORI_WEB_ORIGIN },
-    });
-    if (error && error.code !== "user_already_exists")
-      throw new HTTPException(error.status === 429 ? 429 : 400, {
-        message:
-          "Could not send confirmation. Check the email address and try again.",
-      });
-    return null;
-  }
-  const { data, error } = await auth.signInWithPassword({ email, password });
-  if (error?.status === 429)
-    throw new HTTPException(429, {
-      message: "Too many sign-in attempts. Try again shortly.",
-    });
-  if (error?.code === "email_not_confirmed")
-    throw new HTTPException(401, {
-      message: "Confirm your email before signing in.",
-    });
-  if (error || !data.session || !data.user?.email_confirmed_at)
-    throw new HTTPException(401, { message: "Invalid email or password." });
-  // Read only the session identifier returned by the trusted Auth token endpoint.
-  // Each protected request also checks that the provider session remains valid.
-  const subject = data.user.id;
-  const claims = JSON.parse(
-    Buffer.from(data.session.access_token.split(".")[1], "base64url").toString(
-      "utf8",
-    ),
-  );
-  const authSession = z.string().uuid().parse(claims.session_id);
-  if (claims.sub !== subject) return deny();
-  await db.run(
-    "INSERT INTO editori.workspaces(id,owner_id,name) VALUES(?,?,?) ON CONFLICT(owner_id) DO NOTHING",
-    subject,
-    subject,
-    "Personal workspace",
-  );
-  const workspace = await db.get(
-    "SELECT id FROM editori.workspaces WHERE owner_id=?",
-    subject,
-  );
-  const id = String(workspace!.id);
-  await db.run(
-    "INSERT INTO accounts(id,name,auth_user_id) VALUES(?,?,?) ON CONFLICT(auth_user_id) DO UPDATE SET name=excluded.name",
-    id,
-    email,
-    subject,
-  );
-  return { id, name: email, authSession };
-}
 async function localCredentials(
   action: "register" | "login",
   name: string,
@@ -267,7 +176,7 @@ async function localCredentials(
       throw new HTTPException(409, { message: "Username unavailable." });
   } else if (!row || !timingSafeEqual(verifier, row.verifier as Uint8Array))
     throw new HTTPException(401, { message: "Invalid username or password." });
-  return { id, name, authSession: null };
+  return { id, name };
 }
 export function installAccounts(
   api: Hono<Env>,
@@ -275,16 +184,14 @@ export function installAccounts(
 ) {
   api.get("/auth/config", (c) =>
     c.json({
-      provider: clerkEnabled ? "clerk" : managed ? "supabase" : "local",
+      provider: clerkEnabled ? "clerk" : "local",
     }),
   );
   for (const action of ["register", "login"] as const)
     api.post("/auth/" + action, async (c) => {
       if (clerkEnabled)
         throw new HTTPException(404, { message: "Sign in with Clerk." });
-      const { name, password } = (
-        managed ? emailCredentials : credentials
-      ).parse(await c.req.json());
+      const { name, password } = credentials.parse(await c.req.json());
       while (recent.length && recent[0] < Date.now() - 60000) recent.shift();
       if (recent.length >= 30 || busy >= 3)
         throw new HTTPException(429, {
@@ -293,11 +200,7 @@ export function installAccounts(
       recent.push(Date.now());
       busy++;
       try {
-        const account = managed
-          ? await managedCredentials(action, name, password)
-          : await localCredentials(action, name, password);
-        if (!account) return c.json({ confirmationRequired: true }, 202);
-        const { id, authSession } = account;
+        const { id } = await localCredentials(action, name, password);
         const value = randomBytes(32).toString("hex");
         const expires = Date.now() + sessionLifetime * 1000;
         await serialize(async () => {
@@ -306,21 +209,12 @@ export function installAccounts(
             Date.now(),
             sessionHash(c),
           );
-          if (managed)
-            await db.run(
-              "INSERT INTO sessions(token,owner,expires,auth_session) VALUES(?,?,?,?)",
-              hash(value),
-              id,
-              expires,
-              authSession,
-            );
-          else
-            await db.run(
-              "INSERT INTO sessions VALUES(?,?,?)",
-              hash(value),
-              id,
-              expires,
-            );
+          await db.run(
+            "INSERT INTO sessions VALUES(?,?,?)",
+            hash(value),
+            id,
+            expires,
+          );
         });
         setCookie(c, cookie, value, {
           path: "/v1",
@@ -347,10 +241,7 @@ export function installAccounts(
           c.req.method === "GET" && c.req.path === "/v1/auth/session",
         )
       : await db.get(
-          "SELECT a.id,a.name FROM accounts a JOIN sessions s ON a.id=s.owner WHERE s.token=? AND s.expires>?" +
-            (managed
-              ? " AND editori_runtime.provider_session_active(s.auth_session,a.auth_user_id)"
-              : ""),
+          "SELECT a.id,a.name FROM accounts a JOIN sessions s ON a.id=s.owner WHERE s.token=? AND s.expires>?",
           hash(value!),
           Date.now(),
         );

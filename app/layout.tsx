@@ -9,14 +9,14 @@ export const metadata = {
   description: "Trim, arrange and export short videos and stills.",
 };
 export default function Layout({ children }: { children: React.ReactNode }) {
-  const awaitingMedia = process.env.VERCEL === "1" && !apiOrigin;
+  const awaitingSetup =
+    (process.env.VERCEL === "1" && !apiOrigin) ||
+    (apiOrigin && !clerkPublishableKey);
   return (
     <html lang="en">
       <body>
-        {awaitingMedia ? (
-          <main className="accountLoading">
-            Editori staging · Media service setup is in progress.
-          </main>
+        {awaitingSetup ? (
+          <main className="accountLoading">Editori setup is in progress.</main>
         ) : clerkPublishableKey ? (
           <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up">
             {children}

@@ -4,23 +4,8 @@ import { join } from "node:path";
 import pg from "pg";
 import { mode, root } from "./storage";
 
-const {
-  EDITORI_DATABASE_URL: databaseUrl,
-  EDITORI_SUPABASE_URL: authUrl,
-  EDITORI_SUPABASE_KEY: authKey,
-} = process.env;
-if (
-  [databaseUrl, authUrl, authKey].some(Boolean) &&
-  ![databaseUrl, authUrl, authKey].every(Boolean)
-)
-  throw Error(
-    "Configure the Postgres URL, Supabase project URL and publishable key together.",
-  );
-
+const databaseUrl = process.env.EDITORI_DATABASE_URL;
 export const managed = Boolean(databaseUrl);
-export const supabaseSettings = managed
-  ? { url: authUrl!, key: authKey! }
-  : null;
 mkdirSync(root, { recursive: true });
 export const sqlite = managed
   ? null

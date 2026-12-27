@@ -4,22 +4,33 @@ import { HTTPException } from "hono/http-exception";
 import { db, managed, serialize, sqlite } from "./catalogue";
 import type { Account } from "./accounts";
 
+const hosted =
+  managed ||
+  Boolean(
+    process.env.EDITORI_WEB_ORIGIN || process.env.EDITORI_PUBLIC_API_ORIGIN,
+  );
 export const clerkEnabled =
-  process.env.NODE_ENV === "development" &&
-  process.env.EDITORI_AUTH_PROVIDER === "clerk" &&
-  !managed &&
-  !process.env.EDITORI_WEB_ORIGIN &&
-  !process.env.EDITORI_PUBLIC_API_ORIGIN;
+  hosted ||
+  (process.env.NODE_ENV === "development" &&
+    process.env.EDITORI_AUTH_PROVIDER === "clerk");
 const secretKey = process.env.CLERK_SECRET_KEY?.trim();
 const clerk =
-  clerkEnabled && secretKey?.startsWith("sk_test_")
+  clerkEnabled && secretKey?.startsWith(hosted ? "sk_live_" : "sk_test_")
     ? createClerkClient({ secretKey })
     : null;
 
 export async function prepareClerkAccounts() {
   if (!clerkEnabled) return;
-  if (!clerk || !sqlite)
-    throw Error("Set a Clerk development secret key in .env.media.");
+  if (!clerk)
+    throw Error(
+      hosted
+        ? "Set a Clerk production secret key on the media service."
+        : "Set a Clerk development secret key in .env.media.",
+    );
+  if (!sqlite) {
+    await db.run("SELECT clerk_user_id FROM accounts LIMIT 0");
+    return;
+  }
   const columns = sqlite.prepare("PRAGMA table_info(accounts)").all();
   if (!columns.some((column) => column.name === "clerk_user_id"))
     await db.run("ALTER TABLE accounts ADD COLUMN clerk_user_id TEXT");
@@ -99,14 +110,21 @@ export async function clerkAccount(
     }
 
     const id = randomUUID();
-    const inserted = await db.run(
-      "INSERT INTO accounts(id,name,clerk_user_id,salt,verifier) VALUES(?,?,?,?,?) ON CONFLICT(name) DO NOTHING",
-      id,
-      name,
-      subject,
-      randomBytes(24).toString("hex"),
-      randomBytes(64),
-    );
+    const inserted = managed
+      ? await db.run(
+          "INSERT INTO accounts(id,name,clerk_user_id) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING",
+          id,
+          name,
+          subject,
+        )
+      : await db.run(
+          "INSERT INTO accounts(id,name,clerk_user_id,salt,verifier) VALUES(?,?,?,?,?) ON CONFLICT(name) DO NOTHING",
+          id,
+          name,
+          subject,
+          randomBytes(24).toString("hex"),
+          randomBytes(64),
+        );
     if (!inserted)
       throw new HTTPException(409, {
         message:

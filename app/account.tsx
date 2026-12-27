@@ -74,8 +74,7 @@ function LegacyGate({ children }: GateProps) {
   const [error, setError] = useState("");
   const [signup, setSignup] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [provider, setProvider] = useState<"local" | "supabase">();
-  const [notice, setNotice] = useState("");
+  const [ready, setReady] = useState(false);
   const preview = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let live = true;
@@ -84,9 +83,12 @@ function LegacyGate({ children }: GateProps) {
       setUser(null);
     }
     window.addEventListener("editori-logout", logout);
-    request<{ provider: "local" | "supabase" }>("/auth/config")
-      .then((config) => {
-        if (live) setProvider(config.provider);
+    request<{ provider: string }>("/auth/config")
+      .then(({ provider }) => {
+        if (!live) return;
+        if (provider !== "local")
+          throw Error("Clerk sign-in is enabled on the media service.");
+        setReady(true);
       })
       .catch(() => {
         if (live) setError("Media service unavailable. Reload to retry.");
@@ -121,20 +123,11 @@ function LegacyGate({ children }: GateProps) {
     const form = new FormData(e.currentTarget);
     setBusy(true);
     setError("");
-    setNotice("");
     try {
-      const result = await request<{ confirmationRequired?: boolean }>(
-        signup ? "/auth/register" : "/auth/login",
-        {
-          name: form.get("name"),
-          password: form.get("password"),
-        },
-      );
-      if (result.confirmationRequired) {
-        setSignup(false);
-        setNotice("Check your email for a confirmation link, then sign in.");
-        return;
-      }
+      await request(signup ? "/auth/register" : "/auth/login", {
+        name: form.get("name"),
+        password: form.get("password"),
+      });
       const a = await request<Account>("/auth/session");
       bindWorkspace(a.id);
       setUser(a);
@@ -147,7 +140,6 @@ function LegacyGate({ children }: GateProps) {
   if (user) return children(user);
   if (user === undefined)
     return <main className="accountLoading">Opening Editori…</main>;
-  const emailMode = provider === "supabase";
   return (
     <main className="entrance">
       <section className="entryForm">
@@ -161,22 +153,20 @@ function LegacyGate({ children }: GateProps) {
           <h1>{signup ? "Create your workspace" : "Welcome back"}</h1>
           <p>
             {signup
-              ? emailMode
-                ? "Create an account with your email address."
-                : "Choose a username and password for this installation."
+              ? "Choose a username and password for this installation."
               : "Sign in to open your media, timeline and exports."}
           </p>
           <label>
-            {emailMode ? "Email address" : "Username"}
+            Username
             <input
               name="name"
-              type={emailMode ? "email" : "text"}
+              type="text"
               required
               autoCapitalize="none"
               autoComplete="username"
               minLength={3}
-              maxLength={emailMode ? 254 : 32}
-              placeholder={emailMode ? "you@example.com" : "Your username"}
+              maxLength={32}
+              placeholder="Your username"
             />
           </label>
           <label>
@@ -187,13 +177,12 @@ function LegacyGate({ children }: GateProps) {
               type="password"
               autoComplete={signup ? "new-password" : "current-password"}
               minLength={12}
-              maxLength={emailMode ? 72 : 256}
+              maxLength={256}
               placeholder={signup ? "At least 12 characters" : "Your password"}
             />
           </label>
           {error && <p role="alert">{error}</p>}
-          {notice && <p role="status">{notice}</p>}
-          <button className="primary" disabled={busy || !provider}>
+          <button className="primary" disabled={busy || !ready}>
             {busy ? "Please wait…" : signup ? "Create account" : "Sign in"}
             <ArrowUpRight />
           </button>
@@ -205,7 +194,6 @@ function LegacyGate({ children }: GateProps) {
               onClick={() => {
                 setSignup(!signup);
                 setError("");
-                setNotice("");
               }}
             >
               {signup ? "Sign in" : "Create account"}
