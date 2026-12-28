@@ -248,22 +248,32 @@ async function clearParts(a: Upload) {
   await clearScratch(a.id);
 }
 // Analysis uses the published editor proxies, never signed URLs or original files.
-export async function analysisSource(
+export function analysisSource(
   a: Asset,
   destination: string,
   signal: AbortSignal,
   remaining: number,
 ) {
   const leaf = a.meta!.kind === "image" ? "preview.png" : "preview.mp4";
-  if (!r2) return { file: path(a.id, leaf), bytes: 0 };
-  const res = await r2.send(new GetObjectCommand(loc(a, leaf)), {
+  return fetchPublished(a, leaf, destination, signal, remaining);
+}
+
+export async function fetchPublished(
+  ref: StoredFile,
+  leaf: string,
+  destination: string,
+  signal: AbortSignal,
+  remaining: number,
+) {
+  if (!r2) return { file: path(ref.id, leaf), bytes: 0 };
+  const res = await r2.send(new GetObjectCommand(loc(ref, leaf)), {
     abortSignal: signal,
   });
   const bytes = res.ContentLength;
   if (!res.Body || !bytes || bytes > remaining) {
     await res.Body?.transformToWebStream().cancel();
     throw new HTTPException(422, {
-      message: "Could not load the timeline previews. Try fewer source files.",
+      message: "A media preview is unavailable or exceeds the size limit.",
     });
   }
   await pipeline(

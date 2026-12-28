@@ -148,6 +148,7 @@ export type Job = {
   availableAt?: number;
   workerHost?: string;
   artifact?: string;
+  photoExport?: true;
 };
 export type Part = {
   number: number;
@@ -213,12 +214,13 @@ export const photoVersion = z.strictObject({
   prompt: z.string().trim().max(600).optional(),
 });
 export type PhotoVersion = z.infer<typeof photoVersion>;
+export const MAX_PHOTO_VERSIONS = 24;
 export const photoEdit = z.strictObject({
   asset: z.string().uuid(),
   original: z.string().uuid(),
   applied: z.string().uuid().nullable(),
   proposed: z.string().uuid().nullable(),
-  versions: z.array(photoVersion).min(1).max(24),
+  versions: z.array(photoVersion).min(1).max(MAX_PHOTO_VERSIONS),
   crop: cropBox,
   fit: z.enum(["cover", "contain"]),
   ratio: draft.shape.ratio,

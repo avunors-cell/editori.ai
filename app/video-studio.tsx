@@ -100,6 +100,10 @@ export function VideoStudio({
   const [transfer, send] = useState<{ label: string; percent: number }>();
   const [posting, post] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
+  const [googleConsent, setGoogleConsent] = useState(
+    Boolean(account.googleConsent),
+  );
+  const [pendingConsent, setPendingConsent] = useState<string>();
   const player = useRef<PlayerRef>(null),
     picker = useRef<HTMLInputElement>(null);
   const stop = useRef<AbortController | null>(null);
@@ -175,7 +179,6 @@ export function VideoStudio({
         edit,
         media: [...new Set([...project.media, asset.id])],
         pendingUpload: null,
-        chat: project.chat,
       }).then(setProject);
     }
   }, [assets, project, add, edit]);
@@ -199,7 +202,6 @@ export function VideoStudio({
       request<Project>("/projects/" + project.id, {
         edit: value,
         media: [...new Set([...project.media, ...value.clips.map((c) => c.asset)])],
-        chat: project.chat,
       }).then((next) => {
         setProject(next);
       }),
@@ -354,24 +356,61 @@ export function VideoStudio({
       post(false);
     }
   }
-  async function sendChat(prompt: string) {
+  async function sendChat(prompt: string, grantConsent = false) {
+    if (!project) return;
+    const options = videoStartOptions(prompt);
+    if (
+      (options.analyze || options.captions) &&
+      !googleConsent &&
+      !grantConsent
+    ) {
+      warn("");
+      setPendingConsent(prompt);
+      return;
+    }
+    setChatBusy(true);
+    warn("");
+    try {
+      if (grantConsent) {
+        const consented = await request<Project>(
+          "/projects/" + project.id + "/consent",
+          {},
+        );
+        setGoogleConsent(true);
+        setPendingConsent(undefined);
+        setProject(consented);
+      }
+      const next = await request<Project>(
+        "/projects/" + project.id + "/video",
+        {
+          prompt,
+          selected,
+          frame: at,
+          analyze: options.analyze,
+          captions: options.captions,
+          requestId: crypto.randomUUID(),
+        },
+      );
+      setProject(next);
+    } catch (e) {
+      warn(readable(e));
+    } finally {
+      setChatBusy(false);
+    }
+  }
+  async function consentToFirstEdit() {
     if (!project) return;
     setChatBusy(true);
     warn("");
     try {
-      const options = videoStartOptions(prompt);
-      const next = await request<Project>("/projects/" + project.id + "/video", {
-        prompt,
-        selected,
-        frame: at,
-        analyze: options.analyze,
-        captions: options.captions,
-        requestId: crypto.randomUUID(),
-      });
+      const next = await request<Project>(
+        "/projects/" + project.id + "/consent",
+        {},
+      );
+      setGoogleConsent(true);
       setProject(next);
     } catch (e) {
       warn(readable(e));
-      await loadProject();
     } finally {
       setChatBusy(false);
     }
@@ -400,6 +439,12 @@ export function VideoStudio({
   const allowance = library.usage;
   const quotaFull =
     allowance && allowance[edit.format] >= allowance.limits[edit.format];
+  const firstPreviewMissing =
+    project?.start?.status === "ready" &&
+    !project.proposal &&
+    !project.chat.some((message) =>
+      message.role === "assistant" && message.requestId === project.start?.requestId,
+    );
   if (!project)
     return <main className="accountLoading">{error || "Opening video project…"}</main>;
   return (
@@ -477,15 +522,33 @@ export function VideoStudio({
         onUndo={undoProposal}
         canUndo={Boolean(project.undo)}
         extra={
-          project.start?.status === "waiting_consent" ? (
+          pendingConsent ? (
+            <div>
+              <p>Allow Google to receive video or audio for this prompt?</p>
+              <p>{pendingConsent}</p>
+              <button
+                disabled={chatBusy}
+                onClick={() => void sendChat(pendingConsent, true)}
+              >
+                Allow Google and send
+              </button>
+              <button
+                disabled={chatBusy}
+                onClick={() => setPendingConsent(undefined)}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : project.start?.status === "waiting_consent" ? (
             <button
-              onClick={() =>
-                void request<Project>("/projects/" + project.id + "/consent", {}).then(
-                  setProject,
-                )
-              }
+              disabled={chatBusy}
+              onClick={() => void consentToFirstEdit()}
             >
               Allow Google to receive this media
+            </button>
+          ) : firstPreviewMissing ? (
+            <button disabled={chatBusy} onClick={() => void retryStart()}>
+              Retry first instruction
             </button>
           ) : project.pendingUpload &&
             assets.find((a) => a.id === project.pendingUpload?.id)?.state !==

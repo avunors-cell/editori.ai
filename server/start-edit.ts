@@ -11,15 +11,18 @@ import { proposeEdit } from "./ai-edit";
 import { photoRequest, proposePhoto } from "./photo-edit";
 import {
   appendChat,
+  completeStart,
   consentFor,
+  getProject,
   normalizeStartChat,
+  requireGoogleMediaConsent,
   requireProject,
   saveProject,
 } from "./projects";
 import { uploads } from "./queue";
+import { serialize } from "./catalogue";
 
 const staleMs = 120_000;
-const starting = new Set<string>();
 
 async function mediaReady(project: Project) {
   const assets = await uploads.owned(project.owner);
@@ -88,74 +91,88 @@ export async function beginStart(
   id: string,
   signal: AbortSignal,
 ) {
-  let project = await refreshStart(await requireProject(owner, id));
-  if (!project.start)
-    throw new HTTPException(409, { message: "This project has no first instruction." });
-  if (
-    starting.has(id) ||
-    ["running", "ready", "applied", "dismissed", "failed"].includes(
-      project.start.status,
-    )
-  )
-    return project;
-  if (project.start.status === "waiting_media")
-    throw new HTTPException(409, {
-      message: "Wait for the media to finish processing.",
-    });
-  if (project.start.status === "waiting_consent")
-    throw new HTTPException(403, {
-      message: "Allow Google to receive this media before sending the first edit.",
-    });
-  starting.add(id);
-  const requestId = project.start.requestId;
-  project.start = {
-    ...project.start,
-    status: "running",
-    claimedAt: Date.now(),
-    error: undefined,
-  };
-  await saveProject(project);
+  const { project, claim } = await serialize(async () => {
+    const project = await refreshStart(await requireProject(owner, id));
+    if (!project.start)
+      throw new HTTPException(409, {
+        message: "This project has no first instruction.",
+      });
+    if (project.start.status === "waiting_media")
+      throw new HTTPException(409, {
+        message: "Wait for the media to finish processing.",
+      });
+    if (project.start.status === "waiting_consent")
+      throw new HTTPException(403, {
+        message:
+          "Allow Google to receive this media before sending the first edit.",
+      });
+    if (project.start.status !== "queued") return { project };
+    const claim = {
+      ...project.start,
+      status: "running" as const,
+      claimedAt: Date.now(),
+      error: undefined,
+    };
+    project.start = claim;
+    await saveProject(project);
+    return { project, claim };
+  });
+  if (!claim) return project;
+  const { requestId, prompt } = claim;
   try {
     if (project.mode === "photo") {
       const result = await proposePhoto(
         owner,
         photoRequest.parse({
-          prompt: project.start.prompt,
+          prompt,
           projectId: project.id,
           revision: project.revision,
           requestId,
         }),
         signal,
+        true,
       );
-      project = result.project;
-    } else {
-      const options = videoStartOptions(project.start.prompt);
-      const assets = await uploads.owned(owner);
-      const proposal = await proposeEdit(
-        owner,
-        {
-          prompt: project.start.prompt,
-          analyze: options.analyze,
-          captions: options.captions,
-          edit: project.edit as Draft,
-          selected: 0,
-          frame: 0,
-        },
-        assets,
-        signal,
-      );
-      project = await requireProject(owner, id);
-      if (project.start?.requestId !== requestId) return project;
-      project.proposal = {
+      return result.project;
+    }
+    const options = videoStartOptions(prompt);
+    if (options.analyze || options.captions)
+      await requireGoogleMediaConsent(owner);
+    const proposal = await proposeEdit(
+      owner,
+      {
+        prompt,
+        ...options,
+        edit: project.edit as Draft,
+        selected: 0,
+        frame: 0,
+      },
+      await uploads.owned(owner),
+      signal,
+    );
+    return await serialize(async () => {
+      const latest = await requireProject(owner, id);
+      if (
+        latest.start?.requestId !== requestId ||
+        latest.start.status !== "running"
+      )
+        return latest;
+      if (
+        latest.revision !== project.revision ||
+        latest.proposal?.requestId !== project.proposal?.requestId
+      )
+        throw new HTTPException(409, {
+          message: "This timeline changed. Retry the first instruction.",
+        });
+      latest.proposal = {
         kind: "video",
-        projectId: project.id,
-        revision: project.revision,
+        projectId: latest.id,
+        revision: latest.revision,
         requestId,
         edit: proposal.edit,
         order: proposal.order,
         reason: proposal.reason,
       };
-      appendChat(project, {
+      appendChat(latest, {
         id: randomUUID(),
         role: "assistant",
         text:
@@ -165,30 +182,26 @@ export async function beginStart(
         status: "ready",
         requestId,
       });
-    }
-    project = await requireProject(owner, id);
-    if (project.start?.requestId !== requestId) return project;
-    project.start = { ...project.start, status: "ready", error: undefined };
-    project.chat = project.chat.map((message) =>
-      message.role === "user" && message.status === "pending"
-        ? { ...message, status: "ready" }
-        : message,
-    );
-    return saveProject(project);
+      completeStart(latest, requestId);
+      return saveProject(latest);
+    });
   } catch (error) {
-    project = await requireProject(owner, id);
-    if (project.start?.requestId === requestId) {
+    await serialize(async () => {
+      const latest = await getProject(owner, id);
+      if (
+        latest?.start?.requestId !== requestId ||
+        latest.start.status !== "running"
+      )
+        return;
       const message =
         error instanceof HTTPException
           ? error.message
           : "The first edit failed. Retry the instruction.";
-      project.start = { ...project.start, status: "failed", error: message };
-      normalizeStartChat(project);
-      await saveProject(project);
-    }
+      latest.start = { ...latest.start, status: "failed", error: message };
+      normalizeStartChat(latest);
+      await saveProject(latest);
+    });
     throw error;
-  } finally {
-    starting.delete(id);
   }
 }
 

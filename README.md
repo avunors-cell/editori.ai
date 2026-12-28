@@ -28,6 +28,8 @@ Only share media you have permission to send to Google. Avoid sensitive material
 
 The server helper in `server/gemini.ts` calls Gemini 3.1 Flash-Lite directly through Google's Gemini API. Photo retouching uses `gemini-3.1-flash-lite-image`, which returns an edited image. Set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey) in the media server's ignored `.env.staging` file for staging or `.env.media` for local development. Keep the key out of frontend variables. The image model is paid-tier only. Without a key, crop, reframe and resize still work, and retouching shows that Google image editing is unavailable.
 
+Editori requires workspace consent before sending photos, video or audio to Google. Photo retouching allows one active request per workspace, two active requests per media coordinator, three requests per workspace per minute and 12 total per minute. Local photo crops do not count toward these limits.
+
 Restart the media service after configuration. Run `npm run check:gemini:staging` or `npm run check:gemini` for a live check. Each sends a fixed text prompt to Google and uses API quota. Run `npm run test:gemini` for offline tests. The authenticated `POST /v1/ai/edit` endpoint only proposes edits. Each coordinator allows one pending request per workspace, five per workspace per minute and 30 total per minute. These in-memory counters reset on restart.
 
 ## Pipeline tests and benchmarks

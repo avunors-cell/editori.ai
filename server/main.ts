@@ -1,6 +1,6 @@
 import "./environment";
 import { createReadStream } from "node:fs";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { Readable } from "node:stream";
 import { serve } from "@hono/node-server";
 import { Hono, type Context } from "hono";
@@ -16,6 +16,8 @@ import {
   PART,
   partLength,
   type Job,
+  type Draft,
+  isPhotoEdit,
 } from "../shared/contracts";
 import * as files from "./storage";
 import {
@@ -50,23 +52,27 @@ import {
   saveInput,
   updateProject,
   assetInUse,
+  appendChat,
   recordConsent,
+  requireGoogleMediaConsent,
+  saveProject,
 } from "./projects";
 import {
   applyPhoto,
   imageEditStatus,
   photoRequest,
   proposePhoto,
-  readRevision,
+  photoRevisionSource,
   renderPhoto,
   undoPhoto,
 } from "./photo-edit";
 import { beginStart, refreshStart, retryStart } from "./start-edit";
 import { prepareClerkAccounts } from "./clerk-accounts";
-import { randomUUID } from "node:crypto";
+import { budget, workerMiB } from "./memory";
 
 const port = Number(process.env.EDITORI_PORT ?? 4319);
 const api = new Hono<Env>().basePath("/v1");
+const photoExports = new Map<string, AbortController>();
 function fail(
   status: 400 | 403 | 404 | 409 | 416 | 422 | 429,
   message: string,
@@ -195,6 +201,7 @@ async function exclusive<T>(id: string, run: () => Promise<T>) {
 api.post("/ai/edit", bodyLimit({ maxSize: 65536 }), async (c) => {
   const request = editRequest.parse(await c.req.json());
   const id = owner(c);
+  if (request.analyze || request.captions) await requireGoogleMediaConsent(id);
   const assets = await uploads.owned(id);
   return c.json(
     await proposeEdit(
@@ -235,52 +242,166 @@ api.post("/projects/:id/video", bodyLimit({ maxSize: 65536 }), async (c) => {
       requestId: z.string().uuid(),
     })
     .parse(await c.req.json());
-  const project = await requireProject(owner(c), c.req.param("id"));
-  if (project.mode !== "video") fail(422, "Open a video project to edit the timeline.");
-  const assets = await uploads.owned(owner(c));
+  const user = owner(c);
+  const project = await requireProject(user, c.req.param("id"));
+  if (project.mode !== "video")
+    fail(422, "Open a video project to edit the timeline.");
+  if (body.analyze || body.captions) await requireGoogleMediaConsent(user);
+  const assets = await uploads.owned(user);
   const proposal = await proposeEdit(
-    owner(c),
+    user,
     {
       prompt: body.prompt,
       analyze: body.analyze,
       captions: body.captions,
-      edit: project.edit as import("../shared/contracts").Draft,
+      edit: project.edit as Draft,
       selected: body.selected,
       frame: body.frame,
     },
     assets,
     AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(85_000)]),
   );
-  const { appendChat, saveProject } = await import("./projects");
-  const next = await requireProject(owner(c), project.id);
-  if (next.revision !== project.revision)
-    fail(409, "This timeline changed. Request another preview.");
-  next.proposal = {
-    kind: "video",
-    projectId: next.id,
-    revision: next.revision,
-    requestId: body.requestId,
-    edit: proposal.edit,
-    order: proposal.order,
-    reason: proposal.reason,
-  };
-  appendChat(next, {
-    id: randomUUID(),
-    role: "user",
-    text: body.prompt || "Generate captions",
-    created: Date.now(),
-    status: "ready",
-    requestId: body.requestId,
+  return serialize(async () => {
+    const next = await requireProject(user, project.id);
+    if (
+      next.revision !== project.revision ||
+      next.proposal?.requestId !== project.proposal?.requestId
+    )
+      fail(409, "This timeline changed. Request another preview.");
+    next.proposal = {
+      kind: "video",
+      projectId: next.id,
+      revision: next.revision,
+      requestId: body.requestId,
+      edit: proposal.edit,
+      order: proposal.order,
+      reason: proposal.reason,
+    };
+    appendChat(next, {
+      id: randomUUID(),
+      role: "user",
+      text: body.prompt || "Generate captions",
+      created: Date.now(),
+      status: "ready",
+      requestId: body.requestId,
+    });
+    appendChat(next, {
+      id: randomUUID(),
+      role: "assistant",
+      text:
+        proposal.reason || "Review the proposed timeline before applying it.",
+      created: Date.now(),
+      status: "ready",
+      requestId: body.requestId,
+    });
+    return c.json(await saveProject(next));
   });
-  appendChat(next, {
-    id: randomUUID(),
-    role: "assistant",
-    text: proposal.reason || "Review the proposed timeline before applying it.",
-    created: Date.now(),
-    status: "ready",
-    requestId: body.requestId,
+});
+api.post("/projects/:id/export", async (c) => {
+  const user = owner(c);
+  const id = randomUUID();
+  const controller = new AbortController();
+  const signal = AbortSignal.any([
+    c.req.raw.signal,
+    controller.signal,
+    AbortSignal.timeout(85_000),
+  ]);
+  const { project, item, release } = await serialize(async () => {
+    const project = await requireProject(user, c.req.param("id"));
+    const photo = project.edit;
+    if (project.mode !== "photo" || !isPhotoEdit(photo))
+      fail(422, "Use the video exporter for timelines.");
+    await photoRevisionSource(project, photo.versions[0].id);
+    if (photoExports.size >= 2 || (await outstanding()) >= maxExports)
+      fail(429, "The render queue is full. Wait for a job to finish.");
+    await checkExport(
+      user,
+      id,
+      "png",
+      (await jobs.owned(user)).filter(working).length,
+    );
+    const now = Date.now();
+    const item: Job = {
+      objectPrefix: files.objectPrefix,
+      owner: user,
+      id,
+      created: now,
+      started: now,
+      draft: {
+        ratio: photo.ratio,
+        size: photo.size,
+        format: "png",
+        clips: [
+          {
+            asset: photo.original,
+            start: 0,
+            frames: 1,
+            fit: photo.fit,
+            mute: true,
+          },
+        ],
+      },
+      state: "rendering",
+      progress: 0,
+      photoExport: true,
+    };
+    const release = budget.acquire(workerMiB);
+    if (!release) fail(429, "The render server is busy. Try again shortly.");
+    try {
+      await jobs.save(item);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    photoExports.set(id, controller);
+    return { project, item, release };
   });
-  return c.json(await saveProject(next));
+
+  const destination = files.path(id, "partial.png");
+  const leaf = output(item);
+  let publishing = false;
+  try {
+    await files.folder(id);
+    const rendered = await renderPhoto(project, destination, signal);
+    publishing = true;
+    await files.publish(item, leaf, destination, "image/png", signal);
+    const ready = await serialize(async () => {
+      signal.throwIfAborted();
+      const ready: Job = {
+        ...item,
+        ...rendered,
+        state: "ready",
+        progress: 100,
+        finished: Date.now(),
+      };
+      await jobs.save(ready);
+      return ready;
+    });
+    return c.json(ready, 201);
+  } catch (error) {
+    if (publishing)
+      await files.removePublished(item, leaf).catch(console.error);
+    await files.remove(destination).catch(console.error);
+    await serialize(async () => {
+      const cancelled = controller.signal.aborted;
+      await jobs.save({
+        ...item,
+        state: cancelled ? "cancelled" : "failed",
+        error: cancelled ? undefined : "Photo export failed. Try again.",
+        finished: Date.now(),
+      });
+    });
+    if (controller.signal.aborted) fail(409, "Photo export cancelled.");
+    if (error instanceof HTTPException) throw error;
+    throw new HTTPException(500, {
+      message: "Photo export failed. Try again.",
+      cause: error,
+    });
+  } finally {
+    photoExports.delete(id);
+    release();
+    schedule();
+  }
 });
 api.use("*", (c, next) =>
   ["POST", "DELETE"].includes(c.req.method) ? serialize(next) : next(),
@@ -305,8 +426,12 @@ api.post("/projects", async (c) => {
   const input = createInput.parse(await c.req.json());
   return c.json(await createProject(owner(c), input), 201);
 });
-api.get("/projects/:id", async (c) =>
-  c.json(await refreshStart(await requireProject(owner(c), c.req.param("id")))),
+api.get("/projects/:id", (c) =>
+  serialize(async () =>
+    c.json(
+      await refreshStart(await requireProject(owner(c), c.req.param("id"))),
+    ),
+  ),
 );
 api.post("/projects/:id", async (c) => {
   const input = saveInput.parse(await c.req.json());
@@ -359,67 +484,8 @@ api.post("/projects/:id/undo", async (c) => {
 });
 api.get("/projects/:id/revisions/:rid", async (c) => {
   const project = await requireProject(owner(c), c.req.param("id"));
-  const revisionId = c.req.param("rid");
-  await readRevision(project, revisionId);
-  const photo = project.edit as import("../shared/contracts").PhotoEdit;
-  if (photo.versions[0]?.id === revisionId) {
-    const source = await asset(c, photo.original);
-    return serveFile(c, source, "preview.png");
-  }
-  return serveFile(c, { id: project.id }, "revision-" + revisionId + ".png");
-});
-api.post("/projects/:id/export", async (c) => {
-  const project = await requireProject(owner(c), c.req.param("id"));
-  if (project.mode !== "photo") fail(422, "Use the video exporter for timelines.");
-  const id = randomUUID();
-  await checkExport(
-    owner(c),
-    id,
-    "png",
-    (await jobs.owned(owner(c))).filter(working).length,
-  );
-  await files.folder(id);
-  const destination = files.path(id, "partial.png");
-  const rendered = await renderPhoto(
-    project,
-    destination,
-    AbortSignal.timeout(60_000),
-  );
-  const photo = project.edit as import("../shared/contracts").PhotoEdit;
-  const item: Job = {
-    objectPrefix: files.objectPrefix,
-    owner: owner(c),
-    id,
-    created: Date.now(),
-    draft: {
-      ratio: photo.ratio,
-      size: photo.size,
-      format: "png",
-      clips: [
-        {
-          asset: photo.original,
-          start: 0,
-          frames: 1,
-          fit: photo.fit,
-          mute: true,
-        },
-      ],
-    },
-    state: "ready",
-    progress: 100,
-    bytes: rendered.bytes,
-    sha256: rendered.sha256,
-    finished: Date.now(),
-  };
-  await jobs.save(item);
-  await files.publish(
-    item,
-    "result.png",
-    destination,
-    "image/png",
-    AbortSignal.timeout(20_000),
-  );
-  return c.json(item, 201);
+  const { ref, leaf } = await photoRevisionSource(project, c.req.param("rid"));
+  return serveFile(c, ref, leaf);
 });
 api.post("/uploads", async (c) => {
   const a = intent.parse(await c.req.json());
@@ -588,8 +654,13 @@ api.post("/exports", async (c) => {
   return c.json(item, 202);
 });
 api.post("/exports/:id/cancel", async (c) => {
-  await cancel((await job(c, c.req.param("id"))).id);
-  return c.json(await job(c, c.req.param("id")));
+  const item = await job(c, c.req.param("id"));
+  if (item.photoExport && working(item)) {
+    photoExports.get(item.id)?.abort();
+    return c.json(item, 202);
+  }
+  await cancel(item.id);
+  return c.json(await job(c, item.id));
 });
 api.get("/exports/:id", async (c) => c.json(await job(c, c.req.param("id"))));
 api.delete("/exports/:id", async (c) => {

@@ -326,6 +326,13 @@ export async function consentFor(owner: string) {
   return Number(row?.google_consent) || 0;
 }
 
+export async function requireGoogleMediaConsent(owner: string) {
+  if (!(await consentFor(owner)))
+    throw new HTTPException(403, {
+      message: "Allow Google to receive this media before sending it.",
+    });
+}
+
 export async function recordConsent(owner: string) {
   await db.run(
     "UPDATE accounts SET google_consent=? WHERE id=?",
@@ -358,6 +365,17 @@ export async function assetInUse(owner: string, id: string) {
 
 export function appendChat(project: Project, message: ChatMessage) {
   project.chat = [...project.chat, message].slice(-40);
+}
+
+export function completeStart(project: Project, requestId: string) {
+  const start = project.start;
+  if (start?.requestId !== requestId) return;
+  project.start = { ...start, status: "ready", error: undefined };
+  project.chat = project.chat.map((message) =>
+    message.role === "user" && message.text === start.prompt
+      ? { ...message, status: "ready" }
+      : message,
+  );
 }
 
 export function normalizeStartChat(project: Project) {

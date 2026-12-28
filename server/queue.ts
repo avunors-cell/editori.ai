@@ -280,6 +280,19 @@ export async function recover() {
       await uploads.save({ ...a, state: "queued", progress: 0 });
   for (const j of await jobs.all())
     if (j.state === "rendering") {
+      if (j.photoExport) {
+        await removePublished(j, output(j)).catch((e) =>
+          console.error(message(e)),
+        );
+        await remove(path(j.id, "partial.png")).catch((e) => console.error(message(e)));
+        await jobs.save({
+          ...j,
+          state: "failed",
+          error: "Photo export was interrupted. Try again.",
+          finished: Date.now(),
+        });
+        continue;
+      }
       await clearScratch(j.id).catch((e) => console.error(message(e)));
       await retry(j);
     }

@@ -100,7 +100,8 @@ async function forward(
         request.signal,
         AbortSignal.timeout(
           ["ai/edit", "ai/photo"].includes(path.join("/")) ||
-            (path[0] === "projects" && path[2] === "start")
+            (path[0] === "projects" &&
+              ["start", "video", "export"].includes(path[2]))
             ? 90_000
             : 25_000,
         ),

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 
 const root = mkdtempSync(join(tmpdir(), "editori-projects-"));
@@ -21,16 +22,81 @@ const env = {
   EDITORI_DATA: root,
   EDITORI_PORT: String(port),
   EDITORI_TEST_RETOUCH: "1",
+  GEMINI_API_KEY: "local-fixture",
   EDITORI_VIDEO_LIMIT: "3",
   EDITORI_FRAME_LIMIT: "5",
   EDITORI_STORAGE_BYTES: "20000000",
 };
 for (const key of Object.keys(env))
-  if (key.startsWith("R2_") || key === "EDITORI_R2_SIMULATOR") delete env[key];
+  if (
+    key.startsWith("R2_") ||
+    key.startsWith("CLERK_") ||
+    ["EDITORI_R2_SIMULATOR", "EDITORI_DATABASE_URL"].includes(key)
+  )
+    delete env[key];
+const r2Local = process.argv.includes("--r2-local");
+let simulator;
+if (r2Local) {
+  const { Miniflare, convertV4MiniflareOptions } = await import("miniflare");
+  const config = await convertV4MiniflareOptions({
+    host: "127.0.0.1",
+    port: 0,
+    cf: false,
+    modules: true,
+    compatibilityDate: "2026-12-01",
+    script:
+      "export default { fetch() { return new Response(null, { status: 404 }); } }",
+    r2Buckets: {
+      MEDIA: {
+        id: "editori-test",
+        s3Credentials: {
+          accessKeyId: "local-key",
+          secretAccessKey: "local-secret",
+        },
+      },
+    },
+  });
+  simulator = new Miniflare({ ...config, logRequests: false });
+  Object.assign(env, {
+    R2_ACCOUNT_ID: "local",
+    R2_ACCESS_KEY_ID: "local-key",
+    R2_SECRET_ACCESS_KEY: "local-secret",
+    R2_BUCKET: "editori-test",
+    EDITORI_R2_SIMULATOR:
+      (await simulator.ready).origin + "/cdn-cgi/local/r2/s3",
+  });
+}
+const fixture = join(root, "gemini.mjs");
+writeFileSync(
+  fixture,
+  `
+  const fetchReal = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    if (new URL(url).hostname !== "generativelanguage.googleapis.com")
+      return fetchReal(url, options);
+    const parts = JSON.parse(options.body).contents[0].parts;
+    if (parts.some((part) => part.inlineData))
+      return new Response(null, { status: 400 });
+    const text = JSON.stringify({
+      ratio: "16:9", size: "1080",
+      clips: [{ clip: 1, start: 0, frames: 15, fit: "contain", mute: true }],
+    });
+    return Response.json({
+      candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }],
+    });
+  };
+`,
+);
 const hash = (b) => createHash("sha256").update(b).digest("hex");
 const server = spawn(
   process.execPath,
-  ["--import", "tsx", "server/main.ts"],
+  [
+    "--import",
+    "tsx",
+    "--import",
+    pathToFileURL(fixture).href,
+    "server/main.ts",
+  ],
   { env, stdio: ["ignore", "pipe", "pipe"] },
 );
 let boot = "";
@@ -86,7 +152,20 @@ async function upload(user, file, name) {
   };
   await http(user, "/uploads", meta);
   for (const [i, chunk] of parts.entries()) {
-    const r = await fetch(base + "/uploads/" + meta.id + "/parts/" + (i + 1), {
+    const route = "/uploads/" + meta.id + "/parts/" + (i + 1);
+    if (r2Local) {
+      const { url } = await http(user, route, {});
+      const put = await fetch(url, { method: "PUT", body: chunk });
+      assert.equal(put.ok, true, await put.text());
+      await http(
+        user,
+        route + "/ack",
+        { etag: put.headers.get("etag"), sha256: hash(chunk) },
+        204,
+      );
+      continue;
+    }
+    const r = await fetch(base + route, {
       method: "PUT",
       headers: {
         Cookie: user.cookie,
@@ -164,30 +243,82 @@ try {
   assert.equal(opened.edit.clips[0].asset, video.id);
 
   await http(b, "/projects/" + migrated[0].id, null, 404);
-  await http(a, "/projects", {
-    name: "Portrait",
-    mode: "photo",
-    prompt: "Remove the person in the background, then crop it square.",
-    media: [photo.id],
-    consent: true,
-  }, 201);
-  const listed = (await http(a, "/projects")).projects;
-  assert.equal(listed.length, 2);
-  const photoProject = listed.find((p) => p.mode === "photo");
-  const videoProject = listed.find((p) => p.mode === "video" && p.name !== "Untitled project")
-    ?? listed.find((p) => p.id !== migrated[0].id && p.mode === "video");
+  const createdVideo = await http(
+    a,
+    "/projects",
+    {
+      name: "Interview",
+      mode: "video",
+      prompt: "Trim to half a second.",
+      media: [video.id],
+    },
+    201,
+  );
+  for (const flags of [{ analyze: true }, { captions: true }]) {
+    const request = {
+      prompt: "Analyze the footage.",
+      selected: 0,
+      frame: 0,
+      ...flags,
+    };
+    await http(a, "/ai/edit", { ...request, edit }, 403);
+    await http(
+      a,
+      "/projects/" + createdVideo.id + "/video",
+      {
+        ...request,
+        requestId: randomUUID(),
+      },
+      403,
+    );
+  }
+  const videoPathname = "/projects/" + createdVideo.id;
+  await Promise.all([
+    http(a, videoPathname + "/start", {}),
+    http(a, videoPathname + "/start", {}),
+  ]);
+  const proposedVideo = await http(a, videoPathname);
+  assert.equal(proposedVideo.start.status, "ready");
+  assert.equal(proposedVideo.proposal.requestId, proposedVideo.start.requestId);
+  assert.equal(proposedVideo.proposal.edit.clips[0].frames, 15);
+  assert.equal(
+    proposedVideo.chat.filter(
+      (message) =>
+        message.role === "assistant" &&
+        message.requestId === proposedVideo.start.requestId,
+    ).length,
+    1,
+  );
+  const videoApplied = await http(a, videoPathname + "/apply", {
+    requestId: proposedVideo.start.requestId,
+  });
+  assert.equal(videoApplied.edit.clips[0].frames, 15);
 
-  const createdVideo = await http(a, "/projects", {
-    name: "Interview",
-    mode: "video",
-    prompt: "Keep the first second.",
-    media: [video.id],
-  }, 201);
+  await http(
+    a,
+    "/projects",
+    {
+      name: "Portrait",
+      mode: "photo",
+      prompt: "Remove the person in the background, then crop it square.",
+      media: [photo.id],
+      consent: true,
+    },
+    201,
+  );
+  const listed = (await http(a, "/projects")).projects;
+  assert.equal(listed.length, 3);
+  const photoProject = listed.find((p) => p.mode === "photo");
+
   assert.equal((await http(b, "/projects")).projects.length, 0);
   await http(b, "/projects/" + createdVideo.id, null, 404);
   await http(b, "/projects/" + photoProject.id + "/start", {}, 404);
 
   const first = await http(a, "/projects/" + photoProject.id);
+  const revisionPath = "/projects/" + photoProject.id + "/revisions/";
+  const originalId = first.edit.versions[0].id;
+  const original = await http(a, revisionPath + originalId);
+  assert.deepEqual(await http(a, revisionPath + originalId), original);
   assert.equal(first.start.prompt.includes("crop"), true);
   await http(a, "/projects/" + photoProject.id + "/start", {});
   const again = await http(a, "/projects/" + photoProject.id + "/start", {});
@@ -200,12 +331,43 @@ try {
     1,
   );
   assert.ok(ready.proposal);
+  const retouched = await http(a, revisionPath + ready.proposal.revisionId);
+  assert.notDeepEqual(retouched, original);
+  await http(b, revisionPath + ready.proposal.revisionId, null, 404);
   const stale = await http(b, "/projects/" + photoProject.id, null, 404);
   void stale;
   const applied = await http(a, "/projects/" + photoProject.id + "/apply", {
     requestId: ready.proposal.requestId,
   });
   assert.equal(applied.start.status, "applied");
+  const retouchedExport = await http(
+    a,
+    "/projects/" + applied.id + "/export",
+    {},
+    201,
+  );
+  assert.equal(retouchedExport.state, "ready");
+  assert.equal(
+    hash(await http(a, "/exports/" + retouchedExport.id + "/download")),
+    retouchedExport.sha256,
+  );
+  const retouch = (revision, status = 200) =>
+    http(
+      a,
+      "/ai/photo",
+      {
+        prompt: "Retouch the colors.",
+        projectId: applied.id,
+        revision,
+        requestId: randomUUID(),
+      },
+      status,
+    );
+  const secondRetouch = await retouch(applied.revision);
+  assert.notDeepEqual(
+    await http(a, revisionPath + secondRetouch.proposal.revisionId),
+    retouched,
+  );
   const undone = await http(a, "/projects/" + photoProject.id + "/undo", {});
   assert.equal(undone.edit.applied, null);
   const reapplied = await http(a, "/projects/" + photoProject.id + "/apply", {
@@ -214,6 +376,8 @@ try {
   // After undo the proposal is cleared, so apply must fail until a new request.
   if (reapplied) throw Error("Undo should clear the previous proposal.");
   const preview = await http(a, "/projects/" + photoProject.id);
+  await retouch(preview.revision);
+  await retouch(preview.revision, 429);
   const started = await http(a, "/ai/photo", {
     prompt: "Crop it square.",
     projectId: preview.id,
@@ -226,6 +390,25 @@ try {
   const exported = await http(a, "/projects/" + appliedCrop.id + "/export", {}, 201);
   const png = await http(a, "/exports/" + exported.id + "/download");
   assert.equal(png.subarray(1, 4).toString(), "PNG");
+
+  const bucket = await simulator?.getR2Bucket("MEDIA");
+  const replaceOriginal = async (bytes) => {
+    if (bucket) await bucket.put("editori/" + photo.id + "/preview.png", bytes);
+    else writeFileSync(join(root, photo.id, "preview.png"), bytes);
+  };
+  try {
+    // A render failure must release its reservation and leave no ready download.
+    await replaceOriginal(Buffer.from("invalid synthetic image"));
+    await http(a, "/projects/" + appliedCrop.id + "/export", {}, 500);
+    const library = await http(a, "/library");
+    assert.equal(library.usage.held, 0);
+    assert.equal(library.usage.png, 2);
+    const failedExport = library.jobs.find((job) => job.photoExport && job.state === "failed");
+    assert.ok(failedExport);
+    await http(a, "/exports/" + failedExport.id + "/download", null, 404);
+  } finally {
+    await replaceOriginal(original);
+  }
 
   const isolated = await http(a, "/projects/" + createdVideo.id);
   isolated.edit.ratio = "9:16";
@@ -241,12 +424,21 @@ try {
 
   await http(a, "/auth/logout", {}, 204);
   await http(a, "/projects", null, 401);
-  console.log("passed project migration, isolation, photo apply/undo/export and independent reopen");
+  console.log(
+    "passed project isolation, video consent and first preview, photo retouch limits and export (" +
+      (r2Local ? "R2" : "disk") +
+      ")",
+  );
 } catch (error) {
   console.error(boot);
   throw error;
 } finally {
-  server.kill("SIGTERM");
+  if (server.exitCode === null && !server.signalCode) {
+    const exited = once(server, "exit");
+    server.kill("SIGTERM");
+    await exited;
+  }
+  await simulator?.dispose();
 }
 
 const failRoot = mkdtempSync(join(tmpdir(), "editori-fail-"));
@@ -256,7 +448,14 @@ await once(failSocket, "listening");
 const failPort = failSocket.address().port;
 failSocket.close();
 const failBase = "http://127.0.0.1:" + failPort + "/v1";
-const failEnv = { ...env, EDITORI_DATA: failRoot, EDITORI_PORT: String(failPort) };
+const failEnv = {
+  ...env,
+  EDITORI_DATA: failRoot,
+  EDITORI_PORT: String(failPort),
+};
+for (const key of Object.keys(failEnv))
+  if (key.startsWith("R2_") || key === "EDITORI_R2_SIMULATOR")
+    delete failEnv[key];
 delete failEnv.EDITORI_TEST_RETOUCH;
 delete failEnv.GEMINI_API_KEY;
 const failServer = spawn(
