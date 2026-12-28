@@ -30,6 +30,7 @@ import {
 import { CaptionList } from "./prompt-editor";
 import { AccountMenu } from "./account";
 import { ChatPanel } from "./chat-panel";
+import { StudioBrand } from "./studio-brand";
 import {
   api,
   request,
@@ -472,18 +473,13 @@ export function VideoStudio({
         }}
       />
       <header>
-        <a className="brand" href="/">
-          <svg width="30" height="28" viewBox="0 0 30 28" fill="currentColor">
-            <path d="M0 5h10l5 9-5 9H0l5-9zM17 5h12l-5 9 5 9H17l-5-9z" />
-          </svg>
-          Editori
-        </a>
+        <StudioBrand href="/workspace" />
         <div className="project">
           <span>/</span> {project.name}
         </div>
         <div className="status">
           <i className={online ? "live" : ""} />
-          {online ? "Local workspace" : "Connecting"}
+          {online ? "Connected" : "Connecting"}
         </div>
         <AccountMenu account={account} usage={library.usage} signOut={signOut} />
         <button

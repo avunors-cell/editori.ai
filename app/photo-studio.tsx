@@ -1,9 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { Download, LoaderCircle, Undo2 } from "lucide-react";
 import { AccountMenu } from "./account";
 import { ChatPanel } from "./chat-panel";
+import { StudioBrand } from "./studio-brand";
 import {
   api,
   request,
@@ -65,7 +72,10 @@ export function PhotoStudio({
       started.current = true;
       setBusy(true);
       request<Project>("/projects/" + project.id + "/start", {})
-        .then(setProject)
+        .then((next) => {
+          setProject(next);
+          if (next.proposal?.kind === "photo") setCompare("proposed");
+        })
         .catch(() => load().catch((e) => setError(readable(e))))
         .finally(() => setBusy(false));
     }
@@ -134,13 +144,20 @@ export function PhotoStudio({
   async function retry() {
     if (!project) return;
     started.current = false;
-    setProject(await request<Project>("/projects/" + project.id + "/retry", {}));
+    setProject(
+      await request<Project>("/projects/" + project.id + "/retry", {}),
+    );
   }
   async function resume(file: File) {
     if (!project || !library) return;
     setBusy(true);
     try {
-      const id = await upload(file, library.assets, new AbortController().signal, () => {});
+      const id = await upload(
+        file,
+        library.assets,
+        new AbortController().signal,
+        () => {},
+      );
       const next = await request<Project>("/projects/" + project.id, {
         edit: { ...(project.edit as PhotoEdit), asset: id, original: id },
         media: [id],
@@ -169,14 +186,32 @@ export function PhotoStudio({
     }
   }
   if (!project || !photo)
-    return <main className="accountLoading">{error || "Opening photo project…"}</main>;
+    return (
+      <main className="accountLoading">
+        {error || "Opening photo project…"}
+      </main>
+    );
   const originalId = photo.versions[0].id;
+  const proposal =
+    project.proposal?.kind === "photo" &&
+    project.proposal.revision === project.revision
+      ? project.proposal
+      : undefined;
+  const view = compare === "proposed" && !proposal ? "applied" : compare;
+  const preview = view === "proposed" ? proposal : undefined;
   const shown =
-    compare === "proposed" && photo.proposed
-      ? photo.proposed
-      : compare === "original"
-        ? originalId
-        : photo.applied ?? originalId;
+    view === "original"
+      ? originalId
+      : (preview?.revisionId ?? photo.applied ?? originalId);
+  const fit = view === "original" ? "contain" : (preview?.fit ?? photo.fit);
+  const crop = preview?.crop ?? photo.crop;
+  const [ratioWidth, ratioHeight] = (preview?.ratio ?? photo.ratio)
+    .split(":")
+    .map(Number);
+  const ratio =
+    view === "original" && asset?.meta
+      ? asset.meta.width / asset.meta.height
+      : ratioWidth / ratioHeight;
   const preparing =
     !asset || asset.state !== "ready"
       ? asset?.state === "uploading"
@@ -186,14 +221,20 @@ export function PhotoStudio({
   return (
     <main className="workspace photoWorkspace">
       <header>
-        <a className="brand" href="/">
-          Editori
-        </a>
+        <StudioBrand href="/workspace" />
         <div className="project">
           <span>/</span> {project.name}
         </div>
-        <AccountMenu account={account} usage={library?.usage} signOut={signOut} />
-        <button className="primary export" disabled={busy || !!preparing} onClick={() => void exportPng()}>
+        <AccountMenu
+          account={account}
+          usage={library?.usage}
+          signOut={signOut}
+        />
+        <button
+          className="primary export"
+          disabled={busy || !!preparing}
+          onClick={() => void exportPng()}
+        >
           {busy ? <LoaderCircle className="spin" /> : <Download />}
           Export PNG
         </button>
@@ -235,8 +276,8 @@ export function PhotoStudio({
               {(["original", "proposed", "applied"] as const).map((mode) => (
                 <button
                   key={mode}
-                  aria-pressed={compare === mode}
-                  disabled={mode === "proposed" && !photo.proposed}
+                  aria-pressed={view === mode}
+                  disabled={mode === "proposed" && !proposal}
                   onClick={() => setCompare(mode)}
                 >
                   {mode === "original"
@@ -253,29 +294,31 @@ export function PhotoStudio({
               )}
             </div>
             <div className="photoCanvas">
-              <img
-                src={api + "/projects/" + project.id + "/revisions/" + shown}
-                alt={compare}
-                style={{
-                  objectFit: photo.fit === "contain" ? "contain" : "cover",
-                  objectPosition:
-                    photo.crop.x * 100 + 50 * photo.crop.width +
-                    "% " +
-                    (photo.crop.y * 100 + 50 * photo.crop.height) +
-                    "%",
-                }}
-              />
-              {photo.fit === "cover" && (
-                <i
-                  className="cropBox"
-                  style={{
-                    left: photo.crop.x * 100 + "%",
-                    top: photo.crop.y * 100 + "%",
-                    width: photo.crop.width * 100 + "%",
-                    height: photo.crop.height * 100 + "%",
-                  }}
+              <div
+                className="photoFrame"
+                style={{ "--photo-ratio": ratio } as CSSProperties}
+              >
+                <img
+                  src={api + "/projects/" + project.id + "/revisions/" + shown}
+                  alt={
+                    view === "original"
+                      ? "Original photo"
+                      : view === "proposed"
+                        ? "Proposed photo edit"
+                        : "Current photo edit"
+                  }
+                  style={
+                    fit === "cover"
+                      ? {
+                          width: 100 / crop.width + "%",
+                          height: 100 / crop.height + "%",
+                          left: (-100 * crop.x) / crop.width + "%",
+                          top: (-100 * crop.y) / crop.height + "%",
+                        }
+                      : { objectFit: "contain" }
+                  }
                 />
-              )}
+              </div>
             </div>
           </>
         )}
@@ -354,7 +397,10 @@ export function PhotoStudio({
               }
             />
           </label>
-          <p>Original stays available. Applied retouches are saved as separate versions.</p>
+          <p>
+            Original stays available. Applied retouches are saved as separate
+            versions.
+          </p>
         </div>
       </aside>
       <input

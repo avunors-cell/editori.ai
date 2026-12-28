@@ -1,9 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Clapperboard, Image as ImageIcon, Plus } from "lucide-react";
+import {
+  ArrowRight,
+  Clapperboard,
+  FolderOpen,
+  Home,
+  Image as ImageIcon,
+  Plus,
+} from "lucide-react";
 import { AccountGate, AccountMenu } from "./account";
 import { api, request, readable, type Account, type Library } from "./client";
+import { EditComposer } from "./edit-composer";
+import { StudioBrand } from "./studio-brand";
 import { onboardingOptions, type ProjectSummary } from "../shared/contracts";
 
 export default function DashboardPage() {
@@ -37,58 +46,51 @@ function Dashboard({ account }: { account: Account }) {
     window.dispatchEvent(new Event("editori-logout"));
   }
   return (
-    <main className="dashboard">
-      <header>
-        <div className="brand">
-          <svg width="30" height="28" viewBox="0 0 30 28" fill="currentColor">
-            <path d="M0 5h10l5 9-5 9H0l5-9zM17 5h12l-5 9 5 9H17l-5-9z" />
-          </svg>
-          Editori
-        </div>
-        <div className="project">
-          <span>/</span> Projects
-        </div>
+    <div className="dashboard dashboardStudio">
+      <aside className="workspaceRail">
+        <StudioBrand />
+        <nav aria-label="Workspace">
+          <a href="/workspace" aria-current="page">
+            <Home /> Workspace
+          </a>
+          <a href="#saved-projects">
+            <FolderOpen /> Saved projects
+          </a>
+          <a href="/start?mode=video">
+            <Clapperboard /> New video
+          </a>
+          <a href="/start?mode=photo">
+            <ImageIcon /> New photo
+          </a>
+        </nav>
+      </aside>
+      <header className="dashHeader">
+        <span>Workspace</span>
         <AccountMenu
           account={account}
           usage={library?.usage}
           signOut={signOut}
         />
       </header>
-      <section className="dashBody">
+      <main className="dashBody">
+        <section className="dashboardIntro">
+          <h1>What do you want to edit?</h1>
+        </section>
+        <EditComposer />
         {!account.onboardingComplete && <OnboardingQuestion />}
-        <h1>What do you want to edit?</h1>
-        <p>
-          Choose a workspace, then upload media and describe the first edit.
-        </p>
-        <div className="modeCards">
-          <a className="modeCard" href="/start?mode=video">
-            <Clapperboard />
-            <b>Edit video</b>
-            <span>
-              Cut, caption and reframe a timeline with the AI beside it.
-            </span>
-          </a>
-          <a className="modeCard" href="/start?mode=photo">
-            <ImageIcon />
-            <b>Edit photo</b>
-            <span>
-              Crop, resize and retouch a still, then compare before applying.
-            </span>
-          </a>
-        </div>
         {error && <p role="alert">{error}</p>}
-        <div className="projectHead">
+        <div className="projectHead" id="saved-projects">
           <h2>Saved projects</h2>
+          <a href="/start?mode=video">
+            <Plus /> New project
+          </a>
         </div>
         {!projects && !error && <p>Loading projects…</p>}
         {projects && !projects.length && (
           <div className="emptyBin">
             <Plus />
             <h3>No projects yet</h3>
-            <p>
-              Start with Edit video or Edit photo. Each project keeps its own
-              media, edit and chat.
-            </p>
+            <p>Start a video or photo edit to save your work here.</p>
           </div>
         )}
         <div className="projectGrid">
@@ -100,22 +102,33 @@ function Dashboard({ account }: { account: Account }) {
                 (project.mode === "photo" ? "/photo/" : "/video/") + project.id
               }
             >
-              {project.thumbnail ? (
-                <img
-                  src={api + "/assets/" + project.thumbnail + "/thumbnail"}
-                  alt=""
-                />
-              ) : null}
-              <b>{project.name}</b>
-              <small>
-                {project.mode === "photo" ? "Photo" : "Video"} ·{" "}
-                {new Date(project.updated).toLocaleString()}
-              </small>
+              <div className="projectThumb">
+                {project.thumbnail ? (
+                  <img
+                    src={api + "/assets/" + project.thumbnail + "/thumbnail"}
+                    alt=""
+                  />
+                ) : project.mode === "photo" ? (
+                  <ImageIcon />
+                ) : (
+                  <Clapperboard />
+                )}
+              </div>
+              <div className="projectMeta">
+                <div>
+                  <b>{project.name}</b>
+                  <small>
+                    {project.mode === "photo" ? "Photo" : "Video"} ·{" "}
+                    {new Date(project.updated).toLocaleDateString()}
+                  </small>
+                </div>
+                <ArrowRight />
+              </div>
             </a>
           ))}
         </div>
-      </section>
-    </main>
+      </main>
+    </div>
   );
 }
 

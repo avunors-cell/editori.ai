@@ -4,6 +4,7 @@ import { RedirectToSignIn, useAuth, useClerk } from "@clerk/nextjs";
 import { clerkPublishableKey } from "./clerk-config";
 import { ArrowUpRight, LogOut, UserRound, X } from "lucide-react";
 import { paint } from "./afterglow";
+import { StudioBrand } from "./studio-brand";
 import {
   request,
   readable,
@@ -78,6 +79,7 @@ function LegacyGate({ children }: GateProps) {
   const preview = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let live = true;
+    setSignup(new URLSearchParams(window.location.search).get("auth") === "sign-up");
     function logout() {
       bindWorkspace();
       setUser(null);
@@ -143,12 +145,7 @@ function LegacyGate({ children }: GateProps) {
   return (
     <main className="entrance">
       <section className="entryForm">
-        <div className="brand">
-          <svg width="30" height="28" viewBox="0 0 30 28" fill="currentColor">
-            <path d="M0 5h10l5 9-5 9H0l5-9zM17 5h12l-5 9 5 9H17l-5-9z" />
-          </svg>
-          Editori
-        </div>
+        <StudioBrand />
         <form onSubmit={submit}>
           <h1>{signup ? "Create your workspace" : "Welcome back"}</h1>
           <p>

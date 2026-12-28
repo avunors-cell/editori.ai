@@ -1,12 +1,13 @@
 import "@fontsource-variable/manrope";
 import "@fontsource-variable/jetbrains-mono";
 import "./style.css";
+import "./studio-design.css";
 import { ClerkProvider } from "@clerk/nextjs";
 import { clerkPublishableKey } from "./clerk-config";
 import { apiOrigin } from "./origin";
 export const metadata = {
-  title: "Editori — Video workspace",
-  description: "Trim, arrange and export short videos and stills.",
+  title: "Editori — AI video and photo editor",
+  description: "Describe the edit, review the result, and export your video or photo.",
 };
 export default function Layout({ children }: { children: React.ReactNode }) {
   const awaitingSetup =

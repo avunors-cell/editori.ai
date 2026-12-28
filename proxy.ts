@@ -40,6 +40,7 @@ export default async function proxy(
 export const config = {
   matcher: [
     "/",
+    "/workspace",
     "/start",
     "/video/:path*",
     "/photo/:path*",
