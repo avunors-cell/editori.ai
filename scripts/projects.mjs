@@ -581,7 +581,11 @@ try {
   assert.equal(failed.chat.length, 1);
   console.log("passed first-instruction failure stays single across reload and retry");
 } finally {
-  failServer.kill("SIGTERM");
-  rmSync(root, { recursive: true, force: true });
-  rmSync(failRoot, { recursive: true, force: true });
+  if (failServer.exitCode === null && !failServer.signalCode) {
+    const exited = once(failServer, "exit");
+    failServer.kill("SIGTERM");
+    await exited;
+  }
+  rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  rmSync(failRoot, { recursive: true, force: true, maxRetries: 3 });
 }
