@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { HTTPException } from "hono/http-exception";
 import {
   isPhotoEdit,
-  needsGoogleMedia,
+  needsMediaConsent,
   videoStartOptions,
   type Draft,
   type Project,
@@ -15,7 +15,7 @@ import {
   consentFor,
   getProject,
   normalizeStartChat,
-  requireGoogleMediaConsent,
+  requireMediaConsent,
   requireProject,
   saveProject,
 } from "./projects";
@@ -66,16 +66,16 @@ export async function refreshStart(project: Project) {
       project.mode === "video"
         ? videoStartOptions(project.start.prompt)
         : { analyze: false, captions: false };
-    const consentNeeded = needsGoogleMedia(
+    const consentNeeded = needsMediaConsent(
       project.mode,
       project.start.prompt,
       options.analyze,
       options.captions,
     );
-    const consented = Boolean(await consentFor(project.owner));
+    const consented = !consentNeeded || await consentFor(project.owner);
     const status = !ready
       ? "waiting_media"
-      : consentNeeded && !consented
+      : !consented
         ? "waiting_consent"
         : "queued";
     if (status !== project.start.status) {
@@ -102,10 +102,7 @@ export async function beginStart(
         message: "Wait for the media to finish processing.",
       });
     if (project.start.status === "waiting_consent")
-      throw new HTTPException(403, {
-        message:
-          "Allow Google to receive this media before sending the first edit.",
-      });
+      await requireMediaConsent(owner);
     if (project.start.status !== "queued") return { project };
     const claim = {
       ...project.start,
@@ -136,7 +133,7 @@ export async function beginStart(
     }
     const options = videoStartOptions(prompt);
     if (options.analyze || options.captions)
-      await requireGoogleMediaConsent(owner);
+      await requireMediaConsent(owner);
     const proposal = await proposeEdit(
       owner,
       {

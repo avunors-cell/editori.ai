@@ -254,6 +254,9 @@ export function installAccounts(
   api.get("/auth/session", async (c) => {
     const account = c.get("account");
     const { migrateDraft, consentFor } = await import("./projects");
+    const { selectedAIProvider } = await import("./ai-provider");
+    const aiProvider = selectedAIProvider();
+    const mediaConsent = await consentFor(account.id, aiProvider);
     await migrateDraft(account.id);
     const saved = await db.get(
       "SELECT draft, onboarding_use FROM accounts WHERE id=?",
@@ -262,7 +265,9 @@ export function installAccounts(
     return c.json({
       ...account,
       draft: saved?.draft ? JSON.parse(String(saved.draft)) : null,
-      googleConsent: Boolean(await consentFor(account.id)),
+      aiProvider,
+      mediaConsent,
+      googleConsent: aiProvider === "google" && mediaConsent,
       onboardingComplete: Boolean(saved?.onboarding_use),
     });
   });
@@ -278,9 +283,10 @@ export function installAccounts(
     return c.body(null, 204);
   });
   api.post("/auth/consent", async (c) => {
-    const { recordConsent } = await import("./projects");
-    await recordConsent(c.get("account").id);
-    return c.json({ googleConsent: true });
+    const { requestedConsentProvider, recordConsent } = await import("./projects");
+    const provider = await requestedConsentProvider(c.req.raw);
+    const aiProvider = await recordConsent(c.get("account").id, provider);
+    return c.json({ aiProvider, mediaConsent: true, googleConsent: aiProvider === "google" });
   });
   api.post("/auth/logout", async (c) => {
     if (clerkEnabled)

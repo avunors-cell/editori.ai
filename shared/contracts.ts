@@ -299,13 +299,20 @@ export const emptyVideo: Draft = { ...initial, clips: [] };
 export function isPhotoEdit(edit: Draft | PhotoEdit): edit is PhotoEdit {
   return "original" in edit && "crop" in edit;
 }
-export function needsGoogleMedia(
+export const aiProviders = ["openrouter", "google"] as const;
+export type AIProvider = (typeof aiProviders)[number];
+
+export function mediaRecipient(provider: AIProvider) {
+  return provider === "openrouter" ? "OpenRouter and its model provider" : "Google";
+}
+
+export function needsMediaConsent(
   mode: ProjectMode,
   prompt: string,
   analyze = false,
   captions = false,
 ) {
-  if (mode === "photo") return true;
+  if (mode === "photo") return photoNeedsRetouch(prompt);
   return (
     analyze ||
     captions ||
@@ -324,8 +331,12 @@ export function videoStartOptions(prompt: string) {
     );
   return { analyze, captions };
 }
+export function photoWantsCrop(prompt: string) {
+  return /\b(crop|square|vertical|landscape|resize|reframe|1080|720)\b/i.test(prompt);
+}
+
 export function photoNeedsRetouch(prompt: string) {
-  return /\b(remove|erase|delete|background|replace|retouch|object|person|people|someone|blemish|inpaint|fill in|clean up)\b/i.test(
+  return !photoWantsCrop(prompt) || /\b(remove|erase|delete|background|replace|retouch|object|person|people|someone|blemish|inpaint|fill in|clean up)\b/i.test(
     prompt,
   );
 }

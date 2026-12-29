@@ -1,6 +1,7 @@
 import {
   PART,
   intent,
+  type AIProvider,
   type Asset,
   type Job,
   type Part,
@@ -26,6 +27,8 @@ export type Account = {
   name: string;
   draft?: import("../shared/contracts").Draft | null;
   googleConsent?: boolean;
+  aiProvider?: AIProvider;
+  mediaConsent?: boolean;
   onboardingComplete?: boolean;
 };
 export type Usage = {
@@ -47,6 +50,7 @@ export function bindWorkspace(id?: string) {
   workspace = id;
 }
 export type Library = {
+  ai?: { provider: AIProvider; available: boolean; reason?: string };
   gemini?: boolean;
   imageEdit?: { available: boolean; model: string; reason?: string };
   workspace?: Account;

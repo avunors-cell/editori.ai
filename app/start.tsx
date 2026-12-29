@@ -13,7 +13,8 @@ import {
   type Library,
 } from "./client";
 import {
-  needsGoogleMedia,
+  mediaRecipient,
+  needsMediaConsent,
   videoStartOptions,
   type Project,
   type ProjectMode,
@@ -44,7 +45,11 @@ function GuidedStart({
       return "";
     }
   });
-  const [consent, setConsent] = useState(Boolean(account.googleConsent));
+  const provider = account.aiProvider ?? "google";
+  const recipient = mediaRecipient(provider);
+  const [consent, setConsent] = useState(
+    Boolean(account.mediaConsent ?? account.googleConsent),
+  );
   const [file, setFile] = useState<File>();
   const [error, setError] = useState("");
   const [progress, setProgress] = useState("");
@@ -55,7 +60,7 @@ function GuidedStart({
       ? ".jpg,.jpeg,.png,.webp"
       : ".mov,.mp4,.jpg,.jpeg,.webp,.png";
   const options = videoStartOptions(prompt);
-  const consentNeeded = needsGoogleMedia(
+  const consentNeeded = needsMediaConsent(
     mode,
     prompt,
     options.analyze,
@@ -65,7 +70,7 @@ function GuidedStart({
     if (!file || !prompt.trim() || busy) return;
     if (consentNeeded && !consent) {
       setError(
-        "Allow Google to receive this media before creating the project.",
+        `Allow ${recipient} to receive this media before creating the project.`,
       );
       return;
     }
@@ -104,7 +109,8 @@ function GuidedStart({
           name: file.name,
           fingerprint,
         },
-        consent,
+        consent: consentNeeded && consent,
+        consentProvider: provider,
       });
       try {
         sessionStorage.removeItem(editDraftKey(mode));
@@ -200,7 +206,7 @@ function GuidedStart({
                   checked={consent}
                   onChange={(event) => setConsent(event.target.checked)}
                 />
-                I agree to send this media and prompt to Google for the
+                I agree to send this media and prompt to {recipient} for the
                 requested edit. Only share media you have permission to send.
               </label>
             )}

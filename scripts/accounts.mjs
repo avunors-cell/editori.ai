@@ -374,6 +374,7 @@ try {
     f,
   );
   delete env.GEMINI_API_KEY;
+  delete env.OPENROUTER_API_KEY;
   suite = spawn(process.execPath, ["--import", "tsx", "server/main.ts"], {
     env,
     stdio: ["ignore", "pipe", "inherit"],

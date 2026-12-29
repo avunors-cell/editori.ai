@@ -11,6 +11,8 @@
     "test:projects": "node --import tsx scripts/projects.mjs",
     "test:memory": "node --import tsx --test scripts/memory.test.mjs",
     "test:gemini": "node --import tsx --test scripts/gemini.test.mjs",
+    "test:ai": "node --import tsx --test scripts/gemini.test.mjs scripts/openrouter.test.mjs",
+    "check:openrouter": "node --env-file-if-exists=.env.media --import tsx scripts/check-openrouter.mjs",
     "check:gemini": "node --env-file-if-exists=.env.media --import tsx scripts/check-gemini.mjs",
     "check:gemini:staging": "node --env-file=.env.staging --import tsx scripts/check-gemini.mjs",
     "benchmark:minute": "node --import tsx scripts/accounts.mjs --minute",

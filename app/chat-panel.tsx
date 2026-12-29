@@ -2,7 +2,42 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LoaderCircle, MessageSquare, Sparkles, X } from "lucide-react";
-import type { ChatMessage, Project, ProjectProposal } from "../shared/contracts";
+import {
+  mediaRecipient,
+  type AIProvider,
+  type ChatMessage,
+  type Project,
+  type ProjectProposal,
+} from "../shared/contracts";
+
+export function MediaConsentPrompt({
+  provider,
+  prompt,
+  busy,
+  onAllow,
+  onCancel,
+}: {
+  provider: AIProvider;
+  prompt?: string;
+  busy: boolean;
+  onAllow: () => Promise<void>;
+  onCancel?: () => void;
+}) {
+  return (
+    <div className="chatRetry">
+      <p>Allow {mediaRecipient(provider)} to receive this media and prompt?</p>
+      {prompt && <p>{prompt}</p>}
+      <button disabled={busy} onClick={() => void onAllow()}>
+        {prompt ? "Allow and send" : "Allow media sharing"}
+      </button>
+      {onCancel && (
+        <button disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      )}
+    </div>
+  );
+}
 
 export function ChatPanel({
   project,
@@ -87,7 +122,7 @@ export function ChatPanel({
             )}
             {start?.status === "waiting_consent" && (
               <p className="chatStatus">
-                Allow Google to receive this media to send the first edit.
+                Allow media sharing to send the first edit.
               </p>
             )}
             {(busy || start?.status === "running") && (
@@ -105,7 +140,9 @@ export function ChatPanel({
               <ProposalCard proposal={project.proposal} onApply={onApply} />
             )}
             {canUndo && (
-              <button onClick={() => void onUndo()}>Undo last applied edit</button>
+              <button onClick={() => void onUndo()}>
+                Undo last applied edit
+              </button>
             )}
             {unavailable && start?.status !== "failed" && (
               <p role="alert">{unavailable}</p>
@@ -123,7 +160,10 @@ export function ChatPanel({
               disabled={busy}
               onChange={(event) => setPrompt(event.target.value)}
             />
-            <button className="primary" disabled={!enabled || busy || !prompt.trim()}>
+            <button
+              className="primary"
+              disabled={!enabled || busy || !prompt.trim()}
+            >
               Send
             </button>
           </form>

@@ -43,6 +43,7 @@ import {
 import { startBroker } from "./broker";
 import { serialize } from "./catalogue";
 import { editRequest, proposeEdit } from "./ai-edit";
+import { aiStatus } from "./ai-provider";
 import {
   createInput,
   createProject,
@@ -54,7 +55,8 @@ import {
   assetInUse,
   appendChat,
   recordConsent,
-  requireGoogleMediaConsent,
+  requireMediaConsent,
+  requestedConsentProvider,
   saveProject,
 } from "./projects";
 import {
@@ -177,6 +179,7 @@ api.onError((e, c) => {
   );
 });
 await prepareClerkAccounts();
+aiStatus();
 installAccounts(api, { secure: Boolean(publicApi), origins: allowed });
 const owner = (c: Context<Env>) => c.get("account").id;
 async function asset(c: Context<Env>, id: string) {
@@ -201,7 +204,7 @@ async function exclusive<T>(id: string, run: () => Promise<T>) {
 api.post("/ai/edit", bodyLimit({ maxSize: 65536 }), async (c) => {
   const request = editRequest.parse(await c.req.json());
   const id = owner(c);
-  if (request.analyze || request.captions) await requireGoogleMediaConsent(id);
+  if (request.analyze || request.captions) await requireMediaConsent(id);
   const assets = await uploads.owned(id);
   return c.json(
     await proposeEdit(
@@ -246,7 +249,7 @@ api.post("/projects/:id/video", bodyLimit({ maxSize: 65536 }), async (c) => {
   const project = await requireProject(user, c.req.param("id"));
   if (project.mode !== "video")
     fail(422, "Open a video project to edit the timeline.");
-  if (body.analyze || body.captions) await requireGoogleMediaConsent(user);
+  if (body.analyze || body.captions) await requireMediaConsent(user);
   const assets = await uploads.owned(user);
   const proposal = await proposeEdit(
     user,
@@ -406,10 +409,12 @@ api.post("/projects/:id/export", async (c) => {
 api.use("*", (c, next) =>
   ["POST", "DELETE"].includes(c.req.method) ? serialize(next) : next(),
 );
-api.get("/library", async (c) =>
-  c.json({
+api.get("/library", async (c) => {
+  const ai = aiStatus();
+  return c.json({
     storage: files.mode,
-    gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    ai,
+    gemini: ai.available,
     imageEdit: imageEditStatus(),
     concurrency,
     maxExports,
@@ -419,8 +424,8 @@ api.get("/library", async (c) =>
       ({ remoteId, remoteParts, ...a }) => a,
     ),
     jobs: await jobs.owned(owner(c)),
-  }),
-);
+  });
+});
 api.get("/projects", async (c) => c.json({ projects: await listProjects(owner(c)) }));
 api.post("/projects", async (c) => {
   const input = createInput.parse(await c.req.json());
@@ -445,8 +450,10 @@ api.post("/projects/:id/retry", async (c) =>
   c.json(await retryStart(owner(c), c.req.param("id"))),
 );
 api.post("/projects/:id/consent", async (c) => {
-  await recordConsent(owner(c));
-  return c.json(await refreshStart(await requireProject(owner(c), c.req.param("id"))));
+  const project = await requireProject(owner(c), c.req.param("id"));
+  const provider = await requestedConsentProvider(c.req.raw);
+  await recordConsent(project.owner, provider);
+  return c.json(await refreshStart(project));
 });
 api.post("/projects/:id/apply", async (c) => {
   const { requestId } = z

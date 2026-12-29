@@ -27,6 +27,7 @@ function reply(finishReason = "STOP", text = "OK") {
 }
 
 test.beforeEach(() => {
+  process.env.EDITORI_AI_PROVIDER = "google";
   process.env.GEMINI_API_KEY = "google-secret";
 });
 

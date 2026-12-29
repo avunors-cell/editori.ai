@@ -9,7 +9,7 @@ import {
 } from "react";
 import { Download, LoaderCircle, Undo2 } from "lucide-react";
 import { AccountMenu } from "./account";
-import { ChatPanel } from "./chat-panel";
+import { ChatPanel, MediaConsentPrompt } from "./chat-panel";
 import { StudioBrand } from "./studio-brand";
 import {
   api,
@@ -22,6 +22,7 @@ import {
 import {
   cropForRatio,
   isPhotoEdit,
+  photoNeedsRetouch,
   type PhotoEdit,
   type Project,
 } from "../shared/contracts";
@@ -37,6 +38,11 @@ export function PhotoStudio({
   const [library, setLibrary] = useState<Library>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const provider = account.aiProvider ?? "google";
+  const [mediaConsent, setMediaConsent] = useState(
+    Boolean(account.mediaConsent ?? account.googleConsent),
+  );
+  const [pendingConsent, setPendingConsent] = useState<string>();
   const [compare, setCompare] = useState<"original" | "proposed" | "applied">(
     "applied",
   );
@@ -94,11 +100,37 @@ export function PhotoStudio({
     await request("/auth/logout", {});
     window.dispatchEvent(new Event("editori-logout"));
   }
-  async function send(prompt: string) {
+  async function allowMedia(id: string) {
+    const next = await request<Project>("/projects/" + id + "/consent", {
+      provider,
+    });
+    setProject(next);
+    setMediaConsent(true);
+    setPendingConsent(undefined);
+  }
+  async function consentToFirstEdit() {
     if (!project) return;
     setBusy(true);
     setError("");
     try {
+      await allowMedia(project.id);
+    } catch (error) {
+      setError(readable(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function send(prompt: string, grantConsent = false) {
+    if (!project) return;
+    if (photoNeedsRetouch(prompt) && !mediaConsent && !grantConsent) {
+      setError("");
+      setPendingConsent(prompt);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      if (grantConsent) await allowMedia(project.id);
       const chat = [
         ...project.chat,
         {
@@ -259,6 +291,23 @@ export function PhotoStudio({
         onApply={apply}
         onUndo={undo}
         canUndo={Boolean(project.undo)}
+        extra={
+          pendingConsent ? (
+            <MediaConsentPrompt
+              provider={provider}
+              prompt={pendingConsent}
+              busy={busy}
+              onAllow={() => send(pendingConsent, true)}
+              onCancel={() => setPendingConsent(undefined)}
+            />
+          ) : project.start?.status === "waiting_consent" ? (
+            <MediaConsentPrompt
+              provider={provider}
+              busy={busy}
+              onAllow={consentToFirstEdit}
+            />
+          ) : null
+        }
       />
       <section className="photoStage">
         {preparing ? (

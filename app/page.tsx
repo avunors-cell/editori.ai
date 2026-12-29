@@ -158,10 +158,11 @@ export default function LandingPage() {
               </p>
             </details>
             <details>
-              <summary>When is media sent to Google?</summary>
+              <summary>When does AI receive my media?</summary>
               <p>
-                Google receives media for tasks like footage analysis, captions,
-                and photo retouching after you give permission.
+                The configured AI provider receives media for tasks like footage
+                analysis, captions, and photo retouching after you give
+                permission.
               </p>
             </details>
           </div>

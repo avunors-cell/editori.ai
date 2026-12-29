@@ -56,7 +56,7 @@ function execute(
     const p = spawn(bin, command, {
       windowsHide: true,
       cwd,
-      env: { ...process.env, GEMINI_API_KEY: undefined },
+      env: { ...process.env, GEMINI_API_KEY: undefined, OPENROUTER_API_KEY: undefined },
       signal,
       timeout: probe ? 20000 : 600000,
       killSignal: "SIGKILL",

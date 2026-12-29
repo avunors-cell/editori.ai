@@ -3,20 +3,24 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import {
   draft,
+  aiProviders,
   emptyVideo,
   initialPhoto,
   isPhotoEdit,
+  mediaRecipient,
   photoEdit,
   projectMode,
   projectName,
   projectStart,
   type ChatMessage,
+  type AIProvider,
   type Draft,
   type PhotoEdit,
   type Project,
   type ProjectMode,
   type ProjectSummary,
 } from "../shared/contracts";
+import { selectedAIProvider } from "./ai-provider";
 import { db, json, managed, sqlite } from "./catalogue";
 import { uploads } from "./queue";
 
@@ -38,6 +42,8 @@ if (managed) {
   await db.run(
     "SELECT migrated_draft, google_consent, onboarding_use FROM accounts LIMIT 0",
   );
+  if (selectedAIProvider() === "openrouter")
+    await db.run("SELECT openrouter_consent FROM accounts LIMIT 0");
 } else {
   const accountColumns = sqlite!.prepare("PRAGMA table_info(accounts)").all();
   const addColumn = async (name: string, type: string) => {
@@ -46,6 +52,7 @@ if (managed) {
   };
   await addColumn("migrated_draft", "INTEGER DEFAULT 0");
   await addColumn("google_consent", "INTEGER");
+  await addColumn("openrouter_consent", "INTEGER");
   await addColumn("onboarding_use", "TEXT");
 }
 
@@ -127,6 +134,7 @@ export const createInput = z
       })
       .optional(),
     consent: z.boolean().optional(),
+    consentProvider: z.enum(aiProviders).optional(),
   })
   .refine(
     (value) => value.media.length > 0 || value.pendingUpload,
@@ -137,7 +145,7 @@ export async function createProject(
   owner: string,
   input: z.infer<typeof createInput>,
 ) {
-  if (input.consent) await recordConsent(owner);
+  if (input.consent) await recordConsent(owner, input.consentProvider);
   const assets = await uploads.owned(owner);
   for (const id of input.media) {
     const asset = assets.find((row) => row.id === id);
@@ -318,27 +326,43 @@ export async function migrateDraft(owner: string) {
   await saveProject(project);
 }
 
-export async function consentFor(owner: string) {
-  const row = await db.get(
-    "SELECT google_consent FROM accounts WHERE id=?",
-    owner,
-  );
-  return Number(row?.google_consent) || 0;
+export const consentInput = z.strictObject({
+  provider: z.enum(aiProviders).optional(),
+});
+
+export async function requestedConsentProvider(request: Request) {
+  const text = await request.text();
+  return consentInput.parse(text ? JSON.parse(text) : {}).provider;
 }
 
-export async function requireGoogleMediaConsent(owner: string) {
-  if (!(await consentFor(owner)))
+const consentColumn = (provider: AIProvider) =>
+  provider === "openrouter" ? "openrouter_consent" : "google_consent";
+
+export async function consentFor(owner: string, provider = selectedAIProvider()) {
+  const row = await db.get(
+    "SELECT " + consentColumn(provider) + " AS consent FROM accounts WHERE id=?",
+    owner,
+  );
+  return Boolean(Number(row?.consent));
+}
+
+export async function requireMediaConsent(owner: string) {
+  const provider = selectedAIProvider();
+  if (!(await consentFor(owner, provider)))
     throw new HTTPException(403, {
-      message: "Allow Google to receive this media before sending it.",
+      message: `Allow ${mediaRecipient(provider)} to receive this media before sending it.`,
     });
 }
 
-export async function recordConsent(owner: string) {
+export async function recordConsent(owner: string, provider: AIProvider = "google") {
+  if (provider !== selectedAIProvider())
+    fail(409, "The AI provider changed. Reload the editor before sharing media.");
   await db.run(
-    "UPDATE accounts SET google_consent=? WHERE id=?",
+    "UPDATE accounts SET " + consentColumn(provider) + "=? WHERE id=?",
     Date.now(),
     owner,
   );
+  return provider;
 }
 
 export async function referencedAssets(owner: string) {

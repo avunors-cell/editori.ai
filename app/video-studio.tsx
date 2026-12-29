@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import { CaptionList } from "./prompt-editor";
 import { AccountMenu } from "./account";
-import { ChatPanel } from "./chat-panel";
+import { ChatPanel, MediaConsentPrompt } from "./chat-panel";
 import { StudioBrand } from "./studio-brand";
 import {
   api,
@@ -101,8 +101,9 @@ export function VideoStudio({
   const [transfer, send] = useState<{ label: string; percent: number }>();
   const [posting, post] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
-  const [googleConsent, setGoogleConsent] = useState(
-    Boolean(account.googleConsent),
+  const provider = account.aiProvider ?? "google";
+  const [mediaConsent, setMediaConsent] = useState(
+    Boolean(account.mediaConsent ?? account.googleConsent),
   );
   const [pendingConsent, setPendingConsent] = useState<string>();
   const player = useRef<PlayerRef>(null),
@@ -362,7 +363,7 @@ export function VideoStudio({
     const options = videoStartOptions(prompt);
     if (
       (options.analyze || options.captions) &&
-      !googleConsent &&
+      !mediaConsent &&
       !grantConsent
     ) {
       warn("");
@@ -375,9 +376,9 @@ export function VideoStudio({
       if (grantConsent) {
         const consented = await request<Project>(
           "/projects/" + project.id + "/consent",
-          {},
+          { provider },
         );
-        setGoogleConsent(true);
+        setMediaConsent(true);
         setPendingConsent(undefined);
         setProject(consented);
       }
@@ -406,9 +407,9 @@ export function VideoStudio({
     try {
       const next = await request<Project>(
         "/projects/" + project.id + "/consent",
-        {},
+        { provider },
       );
-      setGoogleConsent(true);
+      setMediaConsent(true);
       setProject(next);
     } catch (e) {
       warn(readable(e));
@@ -506,11 +507,11 @@ export function VideoStudio({
         project={project}
         busy={chatBusy}
         error=""
-        enabled={Boolean(library.gemini)}
+        enabled={Boolean(library.ai?.available ?? library.gemini)}
         unavailable={
-          library.gemini
+          (library.ai?.available ?? library.gemini)
             ? undefined
-            : "Gemini is unavailable. Check the media server connection and API key."
+            : (library.ai?.reason ?? "AI editing is unavailable. Check the media server connection.")
         }
         onSend={sendChat}
         onRetry={retryStart}
@@ -519,29 +520,15 @@ export function VideoStudio({
         canUndo={Boolean(project.undo)}
         extra={
           pendingConsent ? (
-            <div>
-              <p>Allow Google to receive video or audio for this prompt?</p>
-              <p>{pendingConsent}</p>
-              <button
-                disabled={chatBusy}
-                onClick={() => void sendChat(pendingConsent, true)}
-              >
-                Allow Google and send
-              </button>
-              <button
-                disabled={chatBusy}
-                onClick={() => setPendingConsent(undefined)}
-              >
-                Cancel
-              </button>
-            </div>
+            <MediaConsentPrompt
+              provider={provider}
+              prompt={pendingConsent}
+              busy={chatBusy}
+              onAllow={() => sendChat(pendingConsent, true)}
+              onCancel={() => setPendingConsent(undefined)}
+            />
           ) : project.start?.status === "waiting_consent" ? (
-            <button
-              disabled={chatBusy}
-              onClick={() => void consentToFirstEdit()}
-            >
-              Allow Google to receive this media
-            </button>
+            <MediaConsentPrompt provider={provider} busy={chatBusy} onAllow={consentToFirstEdit} />
           ) : firstPreviewMissing ? (
             <button disabled={chatBusy} onClick={() => void retryStart()}>
               Retry first instruction

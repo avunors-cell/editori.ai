@@ -10,7 +10,8 @@ import {
   type Asset,
   type Draft,
 } from "../shared/contracts";
-import { generateText, GeminiError } from "./gemini";
+import { aiStatus, generateText } from "./ai-provider";
+import { AIProviderError } from "./ai-types";
 import { timelineMedia } from "./analysis";
 
 export const editRequest = z
@@ -83,7 +84,7 @@ function sceneCuts(
   for (const range of value.segments) {
     const from = Math.round(range.startSeconds * FPS);
     const to = Math.min(duration, Math.round(range.endSeconds * FPS));
-    if (from >= to) throw new GeminiError("Invalid scene range.");
+    if (from >= to) throw new AIProviderError("Invalid scene range.");
     let offset = 0;
     for (const [index, c] of edit.clips.entries()) {
       const start = Math.max(from, offset),
@@ -141,7 +142,7 @@ function attachSpeech(
     const start = Math.max(last, Math.round(entry.startSeconds * FPS));
     const end = Math.min(duration, Math.round(entry.endSeconds * FPS));
     if (start >= end || !entry.text.trim())
-      throw new GeminiError("Invalid caption timing.");
+      throw new AIProviderError("Invalid caption timing.");
     cues.push({ start, end, text: entry.text.replace(/\s+/gu, " ").trim() });
     last = end;
   }
@@ -221,9 +222,10 @@ export async function proposeEdit(
   validateTimeline(edit, assets);
   if (!edit.clips[selected] || frame >= lengthOf(edit))
     throw new HTTPException(422, { message: "Select a clip and try again." });
-  if (!process.env.GEMINI_API_KEY?.trim())
+  const status = aiStatus();
+  if (!status.available)
     throw new HTTPException(503, {
-      message: "Gemini is not configured on the media server.",
+      message: status.reason,
     });
   if (
     captions &&
@@ -326,7 +328,7 @@ export async function proposeEdit(
     if (!proposal.clips.length)
       throw new HTTPException(422, {
         message: analyze
-          ? "Gemini couldn’t match that request to the footage. Try a more specific moment."
+          ? "AI couldn’t match that request to the footage. Try a more specific moment."
           : "Try a specific cut or framing change. Select Analyze video & audio for edits based on the footage.",
       });
     const next = draft.parse({
@@ -335,14 +337,14 @@ export async function proposeEdit(
       format: edit.format,
       clips: proposal.clips.map(({ clip, ...patch }) => {
         const source = originals[clip - 1];
-        if (!source) throw new GeminiError("Unknown clip.");
+        if (!source) throw new AIProviderError("Unknown clip.");
         if (
           analyze &&
           assets.get(source.asset)!.meta!.kind === "video" &&
           (patch.start < source.start ||
             patch.start + patch.frames > source.start + source.frames)
         )
-          throw new GeminiError("Cut outside analyzed footage.");
+          throw new AIProviderError("Cut outside analyzed footage.");
         return trimCaptions({
           ...source,
           ...patch,
@@ -375,13 +377,13 @@ export async function proposeEdit(
   } catch (error) {
     if (error instanceof HTTPException) throw error;
     if (
-      error instanceof GeminiError ||
+      error instanceof AIProviderError ||
       error instanceof z.ZodError ||
       error instanceof SyntaxError
     )
       throw new HTTPException(502, {
         message:
-          "Gemini couldn’t prepare a valid edit. Your timeline is unchanged. Try again with a simpler request.",
+          "AI couldn’t prepare a valid edit. Your timeline is unchanged. Try again with a simpler request.",
       });
     throw error;
   } finally {

@@ -11,10 +11,12 @@ import {
   MAX_PHOTO_VERSIONS,
   photoEdit,
   photoNeedsRetouch,
+  photoWantsCrop,
   type PhotoEdit,
   type Project,
 } from "../shared/contracts";
-import { generateImage, GeminiError, imageModel } from "./gemini";
+import { activeImageModel, aiStatus, generateImage } from "./ai-provider";
+import { AIProviderError, maxAIImageBytes } from "./ai-types";
 import { digest } from "./media";
 import {
   fetchPublished,
@@ -29,7 +31,7 @@ import { serialize } from "./catalogue";
 import {
   appendChat,
   completeStart,
-  requireGoogleMediaConsent,
+  requireMediaConsent,
   requireProject,
   saveProject,
 } from "./projects";
@@ -42,18 +44,10 @@ export const photoRequest = z.strictObject({
 });
 
 export function imageEditStatus() {
-  const key = Boolean(process.env.GEMINI_API_KEY?.trim());
-  return {
-    available: key,
-    model: imageModel,
-    reason: key
-      ? undefined
-      : "Photo retouching needs a Google AI Studio key with access to an image editing model. Set GEMINI_API_KEY on the media server.",
-  };
+  return { ...aiStatus(), model: activeImageModel() };
 }
 
 const revisionLeaf = (id: string) => "revision-" + id + ".png";
-const maxPhotoBytes = 25_000_000;
 const recentRetouches: { owner: string; time: number }[] = [];
 const activeRetouches = new Set<string>();
 
@@ -169,11 +163,8 @@ export async function proposePhoto(
       message: "Photo projects edit still images.",
     });
 
-  const wantsCrop =
-    /\b(crop|square|vertical|landscape|resize|reframe|1080|720)\b/i.test(
-      prompt,
-    );
-  const wantsRetouch = photoNeedsRetouch(prompt) || !wantsCrop;
+  const wantsCrop = photoWantsCrop(prompt);
+  const wantsRetouch = photoNeedsRetouch(prompt);
   const revisionId = wantsRetouch ? randomUUID() : undefined;
   let reason: string | undefined;
   let release: (() => void) | undefined;
@@ -182,7 +173,7 @@ export async function proposePhoto(
   const revisionRef = { id: project.id };
   try {
     if (revisionId) {
-      await requireGoogleMediaConsent(owner);
+      await requireMediaConsent(owner);
       const status = imageEditStatus();
       if (!status.available && process.env.EDITORI_TEST_RETOUCH !== "1")
         throw new HTTPException(503, { message: status.reason! });
@@ -204,7 +195,7 @@ export async function proposePhoto(
         leaf,
         join(temporaryDir, "source.png"),
         signal,
-        maxPhotoBytes,
+        maxAIImageBytes,
       );
       await folder(project.id);
       const temporary = join(temporaryDir, "result.png");
@@ -223,7 +214,7 @@ export async function proposePhoto(
             signal,
           );
           const image = Buffer.from(result.data, "base64");
-          if (image.length > maxPhotoBytes)
+          if (image.length > maxAIImageBytes)
             throw new HTTPException(502, {
               message: "The retouched photo is too large.",
             });
@@ -236,7 +227,7 @@ export async function proposePhoto(
           }
           reason = result.text || "Review the edited photo before applying it.";
         } catch (error) {
-          if (error instanceof GeminiError)
+          if (error instanceof AIProviderError)
             throw new HTTPException(502, { message: error.message });
           throw error;
         }
@@ -393,7 +384,7 @@ export async function renderPhoto(
       leaf,
       join(temporaryDir, "source.png"),
       signal,
-      maxPhotoBytes,
+      maxAIImageBytes,
     );
     await execute(
       ["-i", file, "-vf", filter, "-frames:v", "1", destination],

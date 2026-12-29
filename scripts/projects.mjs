@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 
@@ -17,11 +18,14 @@ await once(socket, "listening");
 const port = socket.address().port;
 socket.close();
 const base = "http://127.0.0.1:" + port + "/v1";
+const provider = process.argv.includes("--openrouter") ? "openrouter" : "google";
 const env = {
   ...process.env,
   EDITORI_DATA: root,
   EDITORI_PORT: String(port),
-  EDITORI_TEST_RETOUCH: "1",
+  EDITORI_TEST_RETOUCH: provider === "google" ? "1" : undefined,
+  EDITORI_AI_PROVIDER: provider,
+  OPENROUTER_API_KEY: "local-openrouter-fixture",
   GEMINI_API_KEY: "local-fixture",
   EDITORI_VIDEO_LIMIT: "3",
   EDITORI_FRAME_LIMIT: "5",
@@ -66,22 +70,41 @@ if (r2Local) {
       (await simulator.ready).origin + "/cdn-cgi/local/r2/s3",
   });
 }
-const fixture = join(root, "gemini.mjs");
+const fixture = join(root, "ai-fixture.mjs");
 writeFileSync(
   fixture,
   `
+  import { execFileSync } from "node:child_process";
   const fetchReal = globalThis.fetch;
   globalThis.fetch = async (url, options) => {
-    if (new URL(url).hostname !== "generativelanguage.googleapis.com")
+    const host = new URL(url).hostname;
+    if (host !== "generativelanguage.googleapis.com" && host !== "openrouter.ai")
       return fetchReal(url, options);
-    const parts = JSON.parse(options.body).contents[0].parts;
-    if (parts.some((part) => part.inlineData))
+    const router = host === "openrouter.ai";
+    if (router !== (process.env.EDITORI_AI_PROVIDER === "openrouter"))
+      return new Response(null, { status: 500 });
+    const body = JSON.parse(options.body);
+    if (router && new URL(url).pathname === "/api/v1/images") {
+      const inline = body.input_references[0].image_url.url;
+      const input = Buffer.from(inline.slice(inline.indexOf(",") + 1), "base64");
+      const result = execFileSync(process.env.FFMPEG_PATH || "ffmpeg", [
+        "-v", "error", "-f", "image2pipe", "-i", "pipe:0",
+        "-vf", "hue=h=28:s=1.15,eq=contrast=1.05",
+        "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1",
+      ], { input });
+      return Response.json({data:[{b64_json:result.toString("base64"),media_type:"image/png"}]});
+    }
+    const parts = router ? body.input[0].content : body.contents[0].parts;
+    if (parts.some((part) => part.inlineData || (router && part.type !== "input_text")))
       return new Response(null, { status: 400 });
     const text = JSON.stringify({
       ratio: "16:9", size: "1080",
       clips: [{ clip: 1, start: 0, frames: 15, fit: "contain", mute: true }],
     });
-    return Response.json({
+    return Response.json(router ? {
+      status: "completed",
+      output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text }] }],
+    } : {
       candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }],
     });
   };
@@ -219,6 +242,19 @@ try {
 
   const a = await account("alpha");
   const b = await account("beta");
+  const session = await http(a, "/auth/session");
+  assert.equal(session.aiProvider, provider);
+  if (provider === "openrouter") {
+    const legacy = new DatabaseSync(join(root, (r2Local ? "r2" : "disk") + ".sqlite"));
+    try {
+      legacy.prepare("UPDATE accounts SET google_consent=? WHERE id=?").run(Date.now(), session.id);
+    } finally {
+      legacy.close();
+    }
+    assert.equal((await http(a, "/auth/session")).mediaConsent, false);
+    await http(a, "/auth/consent", {}, 409);
+  }
+  await http(b, "/auth/consent", { provider: provider === "openrouter" ? "google" : "openrouter" }, 409);
   assert.equal((await http(a, "/auth/session")).onboardingComplete, false);
   await http(a, "/auth/onboarding", { answer: "invalid" }, 422);
   await http(a, "/auth/onboarding", { answer: "social" }, 204);
@@ -303,6 +339,7 @@ try {
       prompt: "Remove the person in the background, then crop it square.",
       media: [photo.id],
       consent: true,
+      consentProvider: provider,
     },
     201,
   );
@@ -315,6 +352,7 @@ try {
   await http(b, "/projects/" + photoProject.id + "/start", {}, 404);
 
   const first = await http(a, "/projects/" + photoProject.id);
+  assert.equal((await http(a, "/auth/session")).mediaConsent, true);
   const revisionPath = "/projects/" + photoProject.id + "/revisions/";
   const originalId = first.edit.versions[0].id;
   const original = await http(a, revisionPath + originalId);
@@ -458,6 +496,7 @@ for (const key of Object.keys(failEnv))
     delete failEnv[key];
 delete failEnv.EDITORI_TEST_RETOUCH;
 delete failEnv.GEMINI_API_KEY;
+delete failEnv.OPENROUTER_API_KEY;
 const failServer = spawn(
   process.execPath,
   ["--import", "tsx", "server/main.ts"],
@@ -519,7 +558,8 @@ try {
     mode: "photo",
     prompt: "Remove the person in the background.",
     media: [meta.id],
-    consent: true,
+      consent: true,
+      consentProvider: provider,
   }, 201);
   await failHttp(user, "/projects/" + project.id + "/start", {}, 503);
   let failed = await failHttp(user, "/projects/" + project.id);

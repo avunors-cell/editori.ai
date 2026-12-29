@@ -14,23 +14,30 @@ If port 3000 is busy, set `PORT` in the shell before launching both services so 
 
 Choose **Create account** at first launch. A username and password identify one private workspace on this installation. After sign-in, the dashboard offers **Edit video** and **Edit photo**. Name the project, upload media and describe the first edit. Each named project keeps its own media, edit state and AI chat. An older single timeline is migrated once into a video project. Use the account button to view quota use or sign out. Limits are adjustable in `.env.media`. See [account setup and migration](ACCOUNTS.md) for access to older media, pilot limits and the [full-minute benchmark](WORKSPACE-BENCHMARK.md).
 
-## Edit with Gemini
+## Edit with AI
 
 The video workspace keeps the AI chat on the left. Describe a cut there, or start from the dashboard prompt. Add a clip, then describe a cut. For example, try “Keep the first three seconds, mute the audio and fill a vertical 720p frame.” Use **Preview edit** to review the proposed timeline. **Apply edit** saves it through the usual draft flow. **Undo** restores the previous timeline until another change, a reload or removal of a required source. Export remains a separate step.
 
-Gemini can trim, split, duplicate, remove and reorder clips, change framing, mute audio and set the aspect ratio and resolution. By default, Google receives the prompt, numbered clip settings, source durations, media types, audio availability, selection and playhead. The server excludes filenames, existing caption text and workspace identifiers.
+The AI editor can trim, split, duplicate, remove and reorder clips, change framing, mute audio and set the aspect ratio and resolution. For a text-only edit, the configured provider receives the prompt, numbered clip settings, source durations, media types, audio availability, selection and playhead. The server excludes filenames, existing caption text and workspace identifiers.
 
-- **Analyze video & audio** sends a low-resolution copy of the current timeline with unmuted audio to Google. Try “Keep the scene where the train leaves” or “Cut the silence before the first speaker.” Check the suggested cuts, especially for fast action or overlapping speech.
+- **Analyze video & audio** sends a low-resolution copy of the current timeline with unmuted audio. Try “Keep the scene where the train leaves” or “Cut the silence before the first speaker.” Check the suggested cuts, especially for fast action or overlapping speech.
 - **Auto captions** sends unmuted audio for transcription. Leave the prompt empty to preserve the timeline. Select both options to analyze the footage and caption the proposed cut in one request. Generating captions replaces previous captions on application.
 - Select a caption time to seek, edit its text or use the remove button. After applying, select a clip to correct its captions in the inspector. Captions follow the source through splits, trims and reordering, and are burned into MP4 and PNG exports. Workers need FFmpeg with the libass filter and fonts for the languages in use.
 
-Only share media you have permission to send to Google. Avoid sensitive material. Review [Google's data-use terms](https://aistudio.google.com/docs/terms) for your API tier. Analysis uses a temporary render of the current edit, excludes muted audio, and costs additional API quota. Temporary media is removed after preparation. The server limits each analysis to 512 MiB of downloaded proxies and a 10 MiB compressed preview. Effects and generated footage are unsupported.
+Share only media you have permission to send. Review [OpenRouter's privacy policy](https://openrouter.ai/privacy) or [Google's data-use terms](https://aistudio.google.com/docs/terms) for the provider you use. Analysis uses a temporary render of the current edit and excludes muted audio. The server limits each analysis to 512 MiB of downloaded proxies and a 10 MiB compressed preview.
 
-The server helper in `server/gemini.ts` calls Gemini 3.1 Flash-Lite directly through Google's Gemini API. Photo retouching uses `gemini-3.1-flash-lite-image`, which returns an edited image. Set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey) in the media server's ignored `.env.staging` file for staging or `.env.media` for local development. Keep the key out of frontend variables. The image model is paid-tier only. Without a key, crop, reframe and resize still work, and retouching shows that Google image editing is unavailable.
+Choose the provider in the media server environment. Keep the keys in its secret store or its ignored `.env.media` or `.env.staging` file.
 
-Editori requires workspace consent before sending photos, video or audio to Google. Photo retouching allows one active request per workspace, two active requests per media coordinator, three requests per workspace per minute and 12 total per minute. Local photo crops do not count toward these limits.
+| Environment | Provider settings |
+| --- | --- |
+| Production | Set `EDITORI_AI_PROVIDER=openrouter` and `OPENROUTER_API_KEY`. OpenRouter is the default. |
+| Google AI Studio testing | `npm run dev` defaults to Google AI Studio. Set `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey), or set `EDITORI_AI_PROVIDER=google` in another environment to use it there. |
 
-Restart the media service after configuration. Run `npm run check:gemini:staging` or `npm run check:gemini` for a live check. Each sends a fixed text prompt to Google and uses API quota. Run `npm run test:gemini` for offline tests. The authenticated `POST /v1/ai/edit` endpoint only proposes edits. Each coordinator allows one pending request per workspace, five per workspace per minute and 30 total per minute. These in-memory counters reset on restart.
+OpenRouter defaults to `google/gemini-3.1-flash-lite` for timeline edits, video analysis and captions, and `google/gemini-3.1-flash-lite-image` for photo retouching. `EDITORI_OPENROUTER_TEXT_MODEL` and `EDITORI_OPENROUTER_IMAGE_MODEL` override those models. A replacement text model needs structured output and video and audio inputs. A replacement image model needs reference-image editing. Each request goes through the configured provider.
+
+For a managed Postgres catalogue, apply the OpenRouter consent migration before switching providers. Editori records consent for each provider separately. OpenRouter requests send media to OpenRouter and its selected model provider after the user grants permission. Photo retouching allows one active request per workspace, two active requests per media coordinator, three requests per workspace per minute and 12 total per minute. Local photo crops work without an API key.
+
+Restart the media service after configuration. Run `npm run test:ai` for offline provider tests and `npm run test:projects -- --openrouter` for the OpenRouter project flow with simulated responses. `npm run check:openrouter`, `npm run check:gemini` and `npm run check:gemini:staging` each send one live text request and use that provider's quota. The authenticated `POST /v1/ai/edit` endpoint proposes edits. Each coordinator allows one pending request per workspace, five per workspace per minute and 30 total per minute. These counters reset on restart.
 
 ## Pipeline tests and benchmarks
 
